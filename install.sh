@@ -75,9 +75,13 @@ if [ -f "$HOOK_DIR/voicevoice-hook.sh" ] && [ "$MODE" != link ]; then
 fi
 if [ "$MODE" = link ]; then
   run ln -sf "$SRC/hooks/voicevoice-hook.sh" "$HOOK_DIR/voicevoice-hook.sh"
+  say "注意 リンク時はパスを埋め込めません。vv は PATH から解決されます"
+elif [ "$DRY" = 1 ]; then
+  say "[dry-run] hooks/voicevoice-hook.sh のパスを $BIN_DIR/vv に置換して配置"
 else
-  run cp "$SRC/hooks/voicevoice-hook.sh" "$HOOK_DIR/voicevoice-hook.sh"
-  run chmod +x "$HOOK_DIR/voicevoice-hook.sh"
+  # vv の実際の配置先をフックへ埋め込む (BIN_DIR を変えても解決できるようにする)
+  sed "s|__VV_PATH__|$BIN_DIR/vv|g" "$SRC/hooks/voicevoice-hook.sh" > "$HOOK_DIR/voicevoice-hook.sh"
+  chmod +x "$HOOK_DIR/voicevoice-hook.sh"
 fi
 say "配置 $HOOK_DIR/voicevoice-hook.sh"
 

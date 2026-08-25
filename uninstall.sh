@@ -9,6 +9,7 @@ HOOK_DIR="${VV_HOOK_DIR:-$HOME/.claude/hooks}"
 SETTINGS="${VV_SETTINGS:-$HOME/.claude/settings.json}"
 CONFIG="${VV_CONFIG:-$HOME/.config/voicevoice/config.json}"
 STATE="${VV_STATE:-$HOME/.local/state/voicevoice}"
+FLAG="${VV_FLAG:-$HOME/.voicevoice_enabled}"
 
 PURGE=0
 [ "${1:-}" = "--purge" ] && PURGE=1
@@ -44,7 +45,7 @@ fi
 
 if [ "$PURGE" = 1 ]; then
   [ -f "$CONFIG" ] && rm -f "$CONFIG" && say "削除 $CONFIG"
-  [ -f "$HOME/.voicevoice_enabled" ] && rm -f "$HOME/.voicevoice_enabled" && say "削除 有効化フラグ"
+  [ -f "$FLAG" ] && rm -f "$FLAG" && say "削除 有効化フラグ $FLAG"
 else
   say "設定は残しました ($CONFIG)。消す場合は --purge を付けてください"
 fi

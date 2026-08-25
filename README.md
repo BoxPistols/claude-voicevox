@@ -96,6 +96,19 @@ vv config waitTimeout 180  # 順番待ちの上限 (秒)
 設定は `~/.config/voicevoice/config.json` に保存されます。
 優先順位は **コマンドライン引数 > 環境変数 (`VV_SPEAKER` / `VV_SPEED` / `VV_HOST`) > 設定ファイル > 既定値** です。
 
+配置先を変えたい場合は、インストール時に次の環境変数を使えます。
+
+| 環境変数       | 既定値                                | 用途                     |
+| -------------- | ------------------------------------- | ------------------------ |
+| `VV_BIN_DIR`   | `~/.local/bin`                        | `vv` の配置先            |
+| `VV_HOOK_DIR`  | `~/.claude/hooks`                     | フックの配置先           |
+| `VV_SETTINGS`  | `~/.claude/settings.json`             | 登録先の設定ファイル     |
+| `VV_CONFIG`    | `~/.config/voicevoice/config.json`    | `vv` の設定ファイル      |
+| `VV_STATE`     | `~/.local/state/voicevoice`           | キューとロックの置き場   |
+| `VV_FLAG`      | `~/.voicevoice_enabled`               | 自動読み上げの有効化フラグ |
+
+これらを揃えて渡せば、実環境に触れずに隔離した場所へ入れて試せます。
+
 ### キューの確認と取り消し
 
 ```bash

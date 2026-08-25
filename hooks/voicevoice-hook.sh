@@ -5,11 +5,14 @@
 # 同一セッションの新しい応答は古い読み上げを打ち切り、
 # 別セッション (別ターミナル) の読み上げとは順番待ちで直列化される。
 
-FLAG="$HOME/.voicevoice_enabled"
+FLAG="${VV_FLAG:-$HOME/.voicevoice_enabled}"
 [ -f "$FLAG" ] || exit 0
 
+# インストーラが下の for 行のプレースホルダを実際の配置先へ置換する。
+# 未置換のまま (リポジトリから直接実行した) 場合は候補から外す。
 VV=""
-for p in "$HOME/.local/bin/vv" "$(command -v vv)"; do
+for p in "${VV_BIN:-}" "__VV_PATH__" "$HOME/.local/bin/vv" "$(command -v vv)"; do
+  case "$p" in __*__) continue ;; esac
   [ -n "$p" ] && [ -x "$p" ] && VV="$p" && break
 done
 [ -z "$VV" ] && exit 0
