@@ -1,0 +1,212 @@
+#!/bin/bash
+# vv - VOICEVOX 読み上げ CLI (話速制御 + 読み上げ順の直列化)
+#
+# 参照元: https://github.com/john-rocky/voicevoice (MIT)
+#   本スクリプトは同ツールを参考にした独立実装で、フォークではない。
+#   VOICEVOX engine の HTTP API を直接叩き、話速 (speedScale) と
+#   複数セッション間の読み上げキューを追加している。
+
+set -o pipefail
+
+CONFIG="${VV_CONFIG:-$HOME/.config/voicevoice/config.json}"
+STATE="${VV_STATE:-$HOME/.local/state/voicevoice}"
+QUEUE="$STATE/queue"
+LOCK="$STATE/speak.lock"
+JQ=$(command -v jq || echo /opt/homebrew/bin/jq)
+
+mkdir -p "$QUEUE" "$(dirname "$CONFIG")"
+
+# ---- 既定値 (config.json < 環境変数 < コマンドライン引数 の順で上書き) ----
+SPEAKER=126
+SPEED=1.3
+HOST="http://127.0.0.1:50021"
+WAIT_TIMEOUT=180
+
+if [ -f "$CONFIG" ]; then
+  SPEAKER=$("$JQ" -r ".speaker // $SPEAKER" "$CONFIG" 2>/dev/null || echo "$SPEAKER")
+  SPEED=$("$JQ" -r ".speed // $SPEED" "$CONFIG" 2>/dev/null || echo "$SPEED")
+  HOST=$("$JQ" -r ".host // \"$HOST\"" "$CONFIG" 2>/dev/null || echo "$HOST")
+  WAIT_TIMEOUT=$("$JQ" -r ".waitTimeout // $WAIT_TIMEOUT" "$CONFIG" 2>/dev/null || echo "$WAIT_TIMEOUT")
+fi
+[ -n "$VV_SPEAKER" ] && SPEAKER="$VV_SPEAKER"
+[ -n "$VV_SPEED" ] && SPEED="$VV_SPEED"
+[ -n "$VV_HOST" ] && HOST="$VV_HOST"
+
+OUT=""
+TEXT=""
+TAG="default"
+USE_QUEUE=1
+
+usage() {
+  cat <<'USAGE'
+vv - VOICEVOX 読み上げ (話速制御 + 読み上げ順の直列化)
+
+使い方:
+  vv "読み上げるテキスト"
+  echo "テキスト" | vv
+  vv -s 3 --speed 1.5 "速く喋る"
+  vv -o out.wav "再生せずファイルに保存"
+
+オプション:
+  -s, --speaker ID    話者ID
+      --speed VALUE   話速 0.5-2.0
+  -H, --host URL      VOICEVOX engine URL
+  -o, --out FILE      再生せず WAV を保存
+      --tag NAME      セッション識別子。同じ tag の再生は新しいもので置き換わる
+      --no-queue      順番待ちせず即座に再生する
+  -l, --list          話者一覧
+  -h, --help          このヘルプ
+
+サブコマンド:
+  vv config show                 現在の設定を表示
+  vv config speaker|speed|host|waitTimeout <値>
+  vv cancel [--tag NAME]         再生中/待機中を取り消す
+  vv queue                       待機中の一覧
+  vv on|off|status               voicevoice 本体へ委譲
+
+複数のターミナルから同時に呼ばれても、先着順に1つずつ読み上げる。
+USAGE
+}
+
+# ---- キュー操作 ----
+
+# 死んだプロセスのチケットとロックを掃除する
+reap() {
+  for t in "$QUEUE"/*; do
+    [ -e "$t" ] || continue
+    pid=$(cut -d' ' -f1 < "$t" 2>/dev/null)
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || rm -f "$t"
+  done
+  if [ -d "$LOCK" ]; then
+    lpid=$(cat "$LOCK/pid" 2>/dev/null)
+    [ -n "$lpid" ] && kill -0 "$lpid" 2>/dev/null || rm -rf "$LOCK"
+  fi
+}
+
+case "$1" in
+  on|off|status|setup|uninstall)
+    exec voicevoice "$@" ;;
+  queue)
+    reap
+    for t in "$QUEUE"/*; do
+      [ -e "$t" ] || continue
+      echo "$(basename "$t")  $(cat "$t")"
+    done
+    exit 0 ;;
+  cancel)
+    shift
+    ctag=""
+    [ "$1" = "--tag" ] && ctag="$2"
+    for t in "$QUEUE"/*; do
+      [ -e "$t" ] || continue
+      read -r pid ttag _ < "$t"
+      if [ -z "$ctag" ] || [ "$ttag" = "$ctag" ]; then
+        kill "$pid" 2>/dev/null
+        apid=$(cat "$STATE/tag-$ttag.pid" 2>/dev/null)
+        [ -n "$apid" ] && kill "$apid" 2>/dev/null
+        rm -f "$t"
+      fi
+    done
+    reap
+    exit 0 ;;
+  config)
+    shift
+    [ -f "$CONFIG" ] || echo '{}' > "$CONFIG"
+    case "$1" in
+      show|"") "$JQ" . "$CONFIG"; exit 0 ;;
+      speaker|speed|host|waitTimeout)
+        key="$1"; val="$2"
+        [ -z "$val" ] && { echo "Error: $key の値が必要です" >&2; exit 1; }
+        if [ "$key" = "host" ]; then
+          "$JQ" --arg k "$key" --arg v "$val" '.[$k]=$v' "$CONFIG" > "$CONFIG.tmp"
+        else
+          "$JQ" --arg k "$key" --argjson v "$val" '.[$k]=$v' "$CONFIG" > "$CONFIG.tmp"
+        fi
+        mv "$CONFIG.tmp" "$CONFIG"
+        "$JQ" . "$CONFIG"; exit 0 ;;
+      *) echo "Error: 不明な config キー: $1" >&2; exit 1 ;;
+    esac ;;
+esac
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s|--speaker) SPEAKER="$2"; shift 2 ;;
+    --speed)      SPEED="$2";   shift 2 ;;
+    -H|--host)    HOST="$2";    shift 2 ;;
+    -o|--out)     OUT="$2";     shift 2 ;;
+    --tag)        TAG="$2";     shift 2 ;;
+    --no-queue)   USE_QUEUE=0;  shift ;;
+    -l|--list)    exec voicevoice -l ;;
+    -h|--help)    usage; exit 0 ;;
+    *)            TEXT="$TEXT$1"; shift ;;
+  esac
+done
+
+[ -z "$TEXT" ] && [ ! -t 0 ] && TEXT=$(cat)
+[ -z "$TEXT" ] && { usage; exit 1; }
+
+curl -s -m 2 "$HOST/version" >/dev/null 2>&1 || {
+  echo "Error: VOICEVOX engine に接続できません ($HOST)" >&2; exit 1; }
+
+TMP=$(mktemp -d)
+TICKET=""
+cleanup() {
+  rm -rf "$TMP"
+  [ -n "$TICKET" ] && rm -f "$TICKET"
+  if [ -d "$LOCK" ] && [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ]; then rm -rf "$LOCK"; fi
+}
+trap cleanup EXIT INT TERM
+
+# ---- 音声合成 (キュー待ちの前に済ませる。待機中に合成を並行させるため) ----
+URL=$(curl -s -o /dev/null -w '%{url_effective}' -G \
+  --data-urlencode "text=$TEXT" --data-urlencode "speaker=$SPEAKER" \
+  "$HOST/audio_query")
+curl -s -X POST "$URL" -o "$TMP/query.json" || exit 1
+[ -s "$TMP/query.json" ] || { echo "Error: audio_query に失敗しました" >&2; exit 1; }
+
+"$JQ" --argjson sp "$SPEED" '.speedScale=$sp' "$TMP/query.json" > "$TMP/query2.json" || exit 1
+
+curl -s -X POST "$HOST/synthesis?speaker=$SPEAKER" \
+  -H 'Content-Type: application/json' -d @"$TMP/query2.json" -o "$TMP/out.wav" || exit 1
+[ -s "$TMP/out.wav" ] || { echo "Error: synthesis に失敗しました" >&2; exit 1; }
+
+# ---- ファイル出力なら再生せず終了 ----
+if [ -n "$OUT" ]; then
+  mv "$TMP/out.wav" "$OUT"
+  echo "$OUT"
+  exit 0
+fi
+
+# ---- 順番待ち (先着順) ----
+if [ "$USE_QUEUE" = "1" ]; then
+  reap
+  # チケット名は「ミリ秒-PID」。名前の辞書順がそのまま到着順になる
+  SEQ=$(python3 -c 'import time,os; print("%016d-%d" % (time.time()*1000, os.getpid()))' 2>/dev/null) \
+    || SEQ="$(date +%s)-$$"
+  TICKET="$QUEUE/$SEQ"
+  echo "$$ $TAG" > "$TICKET"
+
+  waited=0
+  while :; do
+    reap
+    [ -f "$TICKET" ] || exit 0          # cancel された
+    first=$(ls "$QUEUE" 2>/dev/null | sort | head -1)
+    if [ "$first" = "$SEQ" ] && mkdir "$LOCK" 2>/dev/null; then
+      echo "$$" > "$LOCK/pid"
+      break
+    fi
+    if [ "$waited" -ge "$((WAIT_TIMEOUT * 5))" ]; then   # 1 ループ = 0.2 秒
+      echo "Error: 順番待ちがタイムアウトしました (${WAIT_TIMEOUT}s)" >&2
+      exit 1
+    fi
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+fi
+
+# ---- 再生 ----
+afplay "$TMP/out.wav" &
+APID=$!
+echo "$APID" > "$STATE/tag-$TAG.pid"
+wait "$APID"
+rm -f "$STATE/tag-$TAG.pid"

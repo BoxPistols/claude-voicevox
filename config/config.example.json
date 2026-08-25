@@ -1,0 +1,6 @@
+{
+  "speaker": 3,
+  "speed": 1.3,
+  "host": "http://127.0.0.1:50021",
+  "waitTimeout": 180
+}
