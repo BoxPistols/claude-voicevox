@@ -36,6 +36,7 @@ OUT=""
 TEXT=""
 TAG="default"
 USE_QUEUE=1
+LIST=0
 
 usage() {
   cat <<'USAGE'
@@ -62,7 +63,7 @@ vv - VOICEVOX 読み上げ (話速制御 + 読み上げ順の直列化)
   vv config speaker|speed|host|waitTimeout <値>
   vv cancel [--tag NAME]         再生中/待機中を取り消す
   vv queue                       待機中の一覧
-  vv on|off|status               voicevoice 本体へ委譲
+  vv on|off|status               自動読み上げの有効化 / 無効化 / 状態表示
 
 複数のターミナルから同時に呼ばれても、先着順に1つずつ読み上げる。
 USAGE
@@ -83,8 +84,36 @@ reap() {
   fi
 }
 
+now_ms() {
+  python3 -c 'import time; print(int(time.time()*1000))' 2>/dev/null || echo "$(date +%s)000"
+}
+
+# 合成中のプロセスはまだキューに並んでいないため、cancelは時刻を残し、各vvが自分で確かめる
+cancel_file() {
+  if [ -n "$1" ]; then echo "$STATE/cancel-tag-${1//\//_}"; else echo "$STATE/cancel-all"; fi
+}
+
+cancelled() {
+  local f ts
+  for f in "$(cancel_file)" "$(cancel_file "$TAG")"; do
+    ts=$(cat "$f" 2>/dev/null) || continue
+    [ "$ts" -ge "$START" ] 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# voicevoice本体が無くても動くよう、フラグはフックと同じパスを直接扱う
+FLAG="${VV_FLAG:-$HOME/.voicevoice_enabled}"
+
 case "$1" in
-  on|off|status|setup|uninstall)
+  on)
+    touch "$FLAG" && echo "自動読み上げ: ON"; exit $? ;;
+  off)
+    rm -f "$FLAG" && echo "自動読み上げ: OFF"; exit $? ;;
+  status)
+    if [ -f "$FLAG" ]; then echo "自動読み上げ: ON"; else echo "自動読み上げ: OFF"; fi
+    exit 0 ;;
+  setup|uninstall)
     exec voicevoice "$@" ;;
   queue)
     reap
@@ -97,6 +126,9 @@ case "$1" in
     shift
     ctag=""
     [ "$1" = "--tag" ] && ctag="$2"
+    now_ms > "$(cancel_file "$ctag")"
+    # タグごとの記録はセッションの数だけ増えるので、古いものを消す
+    find "$STATE" -maxdepth 1 -name 'cancel-tag-*' -mtime +1 -delete 2>/dev/null
     for t in "$QUEUE"/*; do
       [ -e "$t" ] || continue
       read -r pid ttag _ < "$t"
@@ -136,17 +168,24 @@ while [ $# -gt 0 ]; do
     -o|--out)     OUT="$2";     shift 2 ;;
     --tag)        TAG="$2";     shift 2 ;;
     --no-queue)   USE_QUEUE=0;  shift ;;
-    -l|--list)    exec voicevoice -l ;;
+    -l|--list)    LIST=1;       shift ;;
     -h|--help)    usage; exit 0 ;;
     *)            TEXT="$TEXT$1"; shift ;;
   esac
 done
 
+curl -s -m 2 "$HOST/version" >/dev/null 2>&1 || {
+  echo "Error: VOICEVOX engine に接続できません ($HOST)" >&2; exit 1; }
+
+if [ "$LIST" = "1" ]; then
+  curl -s "$HOST/speakers" | "$JQ" -r '.[] | .name as $n | .styles[] | "\(.id)\t\($n) (\(.name))"'
+  exit $?
+fi
+
 [ -z "$TEXT" ] && [ ! -t 0 ] && TEXT=$(cat)
 [ -z "$TEXT" ] && { usage; exit 1; }
 
-curl -s -m 2 "$HOST/version" >/dev/null 2>&1 || {
-  echo "Error: VOICEVOX engine に接続できません ($HOST)" >&2; exit 1; }
+START=$(now_ms)
 
 TMP=$(mktemp -d)
 TICKET=""
@@ -177,6 +216,8 @@ if [ -n "$OUT" ]; then
   exit 0
 fi
 
+cancelled && exit 0
+
 # ---- 順番待ち (先着順) ----
 if [ "$USE_QUEUE" = "1" ]; then
   reap
@@ -190,6 +231,7 @@ if [ "$USE_QUEUE" = "1" ]; then
   while :; do
     reap
     [ -f "$TICKET" ] || exit 0          # cancel された
+    cancelled && exit 0
     first=$(ls "$QUEUE" 2>/dev/null | sort | head -1)
     if [ "$first" = "$SEQ" ] && mkdir "$LOCK" 2>/dev/null; then
       echo "$$" > "$LOCK/pid"
@@ -205,6 +247,7 @@ if [ "$USE_QUEUE" = "1" ]; then
 fi
 
 # ---- 再生 ----
+cancelled && exit 0
 afplay "$TMP/out.wav" &
 APID=$!
 echo "$APID" > "$STATE/tag-$TAG.pid"

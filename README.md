@@ -76,8 +76,9 @@ vv -l                                # 話者一覧
 ### 自動読み上げの ON/OFF
 
 ```bash
-touch ~/.voicevoice_enabled   # ON
-rm ~/.voicevoice_enabled      # OFF
+vv on       # ON（~/.voicevoice_enabledを作る）
+vv off      # OFF（~/.voicevoice_enabledを消す）
+vv status   # 今の状態
 ```
 
 `voicevoice` 本体 (下記の参照元) を入れている場合は `voicevoice on` / `voicevoice off` でも切り替えられます。
