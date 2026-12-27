@@ -64,6 +64,7 @@ vv - VOICEVOX 読み上げ (話速制御 + 読み上げ順の直列化)
   vv cancel [--tag NAME]         再生中/待機中を取り消す
   vv queue                       待機中の一覧
   vv on|off|status               自動読み上げの有効化 / 無効化 / 状態表示
+  vv yt <URL>                    YouTube動画の字幕を読み直す (詳細は vv yt -h)
 
 複数のターミナルから同時に呼ばれても、先着順に1つずつ読み上げる。
 USAGE
@@ -113,6 +114,9 @@ case "$1" in
   status)
     if [ -f "$FLAG" ]; then echo "自動読み上げ: ON"; else echo "自動読み上げ: OFF"; fi
     exit 0 ;;
+  yt)
+    shift
+    exec "$(dirname "$0")/vv-yt" "$@" ;;
   setup|uninstall)
     exec voicevoice "$@" ;;
   queue)

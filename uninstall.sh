@@ -10,6 +10,7 @@ SETTINGS="${VV_SETTINGS:-$HOME/.claude/settings.json}"
 CONFIG="${VV_CONFIG:-$HOME/.config/voicevoice/config.json}"
 STATE="${VV_STATE:-$HOME/.local/state/voicevoice}"
 FLAG="${VV_FLAG:-$HOME/.voicevoice_enabled}"
+CACHE="${VV_CACHE:-$HOME/.cache/voicevoice/yt}"
 
 PURGE=0
 [ "${1:-}" = "--purge" ] && PURGE=1
@@ -33,7 +34,7 @@ if [ -f "$SETTINGS" ] && command -v jq >/dev/null 2>&1; then
 fi
 
 echo "==> ファイルの削除"
-for f in "$BIN_DIR/vv" "$HOOK_DIR/voicevoice-hook.sh"; do
+for f in "$BIN_DIR/vv" "$BIN_DIR/vv-yt" "$HOOK_DIR/voicevoice-hook.sh"; do
   if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; say "削除 $f"; fi
 done
 
@@ -45,6 +46,7 @@ fi
 
 if [ "$PURGE" = 1 ]; then
   [ -f "$CONFIG" ] && rm -f "$CONFIG" && say "削除 $CONFIG"
+  [ -d "$CACHE" ] && rm -rf "$CACHE" && say "削除 vv yt の保存データ $CACHE"
   [ -f "$FLAG" ] && rm -f "$FLAG" && say "削除 有効化フラグ $FLAG"
 else
   say "設定は残しました ($CONFIG)。消す場合は --purge を付けてください"

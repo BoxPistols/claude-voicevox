@@ -43,6 +43,12 @@ if [ -n "$MISSING" ]; then
   exit 1
 fi
 
+if command -v yt-dlp >/dev/null 2>&1; then
+  say "OK   yt-dlp"
+else
+  say "任意 yt-dlp がありません。vv yt を使う場合は 'brew install yt-dlp deno'"
+fi
+
 if curl -s -m 2 "$HOST/version" >/dev/null 2>&1; then
   say "OK   VOICEVOX engine ($HOST) 応答あり"
 else
@@ -54,10 +60,12 @@ echo "==> vv コマンドの配置"
 run mkdir -p "$BIN_DIR"
 if [ "$MODE" = link ]; then
   run ln -sf "$SRC/bin/vv" "$BIN_DIR/vv"
+  run ln -sf "$SRC/bin/vv-yt" "$BIN_DIR/vv-yt"
   say "リンク $BIN_DIR/vv -> $SRC/bin/vv"
 else
   run cp "$SRC/bin/vv" "$BIN_DIR/vv"
-  run chmod +x "$BIN_DIR/vv"
+  run cp "$SRC/bin/vv-yt" "$BIN_DIR/vv-yt"
+  run chmod +x "$BIN_DIR/vv" "$BIN_DIR/vv-yt"
   say "コピー $BIN_DIR/vv"
 fi
 

@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""vv yt - YouTube動画の字幕を、VOICEVOXの声で読み直す。
+
+元の音声は加工しない。字幕を文に区切り、1文ずつ合成しながら順に再生する。
+macOS標準のPython 3.9で動くよう、標準ライブラリだけを使う。
+"""
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import wave
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = Path(os.environ.get("VV_CONFIG") or HOME / ".config/voicevoice/config.json")
+STATE = Path(os.environ.get("VV_STATE") or HOME / ".local/state/voicevoice")
+CACHE = Path(os.environ.get("VV_CACHE") or HOME / ".cache/voicevoice/yt")
+PLAYER = os.environ.get("VV_PLAYER") or "afplay"
+QUEUE = STATE / "queue"
+LOCK = STATE / "speak.lock"
+TAG = "vv-yt"
+
+CHECK_SENTENCES = 10
+
+
+class UserError(Exception):
+    """利用者が対処できるエラー。メッセージだけを出して終了する。"""
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+# ---- 字幕 → 文 ----
+
+SPEAKERS = "ずんだもん|四国めたん|めたん|春日部つむぎ|つむぎ|青山龍星|九州そら|東北きりたん|きりたん"
+NOISE = re.compile(r"\[[^\]]{1,12}\]|[（(](?:音楽|拍手|笑い?|BGM|効果音)[)）]|[♪♫]+|>>+")
+LABEL = re.compile(r"^\s*(?:(?:%s)\s*[：:]|[（(【](?:%s)[)）】])\s*" % (SPEAKERS, SPEAKERS))
+SENTENCE_END = re.compile(
+    r"(?:です|ます|ました|でした|ません|ましょう|でしょう|ください|(?:な|る|た|い)のだ|"
+    r"(?:です|ます|だ|のだ|した|でしょ)[ねよ]|ですか|ますか|のか|んだ|だった|である)$")
+GAP = 0.8       # これ以上あいたら文の切れ目とみなす (秒)
+SOFT_MAX = 60   # 句点が無いとき、この文字数を超えたら字幕の切れ目で区切る
+HARD_MAX = 120  # 1文の上限
+
+
+def clean(text):
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    text = re.sub(r"https?://\S+", "リンク", text)
+    text = LABEL.sub("", NOISE.sub("", text))
+    return re.sub(r"\s+", " ", text.replace("\u200b", "")).strip()
+
+
+def seconds(stamp):
+    total = 0.0
+    for part in stamp.replace(",", ".").split(":"):
+        total = total * 60 + float(part)
+    return total
+
+
+def parse_json3(raw):
+    cues = []
+    for event in json.loads(raw).get("events", []):
+        text = clean("".join(s.get("utf8", "") for s in event.get("segs") or []))
+        if text:
+            start = event.get("tStartMs", 0) / 1000
+            cues.append((start, start + event.get("dDurationMs", 0) / 1000, text))
+    return cues
+
+
+def parse_timed(raw, rolling):
+    """SRTとVTT。rollingは、前の行を残したまま次の行を足すYouTubeのVTT向け。"""
+    cues, last = [], None
+    for block in re.split(r"\n\s*\n", raw.replace("\r\n", "\n").lstrip("\ufeff")):
+        lines = block.split("\n")
+        at = next((i for i, line in enumerate(lines) if "-->" in line), None)
+        if at is None:
+            continue
+        start, end = lines[at].split("-->")
+        fresh = []
+        for line in lines[at + 1:]:
+            line = clean(line)
+            if not line or (rolling and line == last):
+                continue
+            fresh.append(line)
+            last = line
+        if fresh:
+            cues.append((seconds(start.strip()), seconds(end.split()[0]), join(fresh)))
+    return cues
+
+
+def join(parts):
+    """日本語はそのまま、英単語同士は空白を入れてつなぐ。"""
+    out = ""
+    for part in parts:
+        if out and re.search(r"[A-Za-z0-9,.]$", out) and re.match(r"[A-Za-z0-9]", part):
+            out += " "
+        out += part
+    return out
+
+
+def split_long(sentence):
+    while len(sentence) > HARD_MAX:
+        cut = max(sentence.rfind(c, 20, HARD_MAX) for c in "、, ")
+        cut = cut + 1 if cut > 0 else HARD_MAX
+        yield sentence[:cut].strip()
+        sentence = sentence[cut:]
+    yield sentence.strip()
+
+
+def to_sentences(cues):
+    result, buffer = [], ""
+
+    def flush():
+        nonlocal buffer
+        for s in split_long(buffer):
+            if re.search(r"\w", s):
+                result.append(s)
+        buffer = ""
+
+    prev_end = None
+    for start, end, text in cues:
+        if prev_end is not None and start - prev_end >= GAP:
+            flush()
+        buffer = join([buffer, text]) if buffer else text
+        # 小数点やNext.jsを切らないよう、半角ピリオドは後ろに空白があるときだけ区切る
+        pieces = re.split(r"(?<=[。！？!?])(?![。！？!?」』）)])|(?<=[a-z]\.)\s+", buffer)
+        for piece in pieces[:-1]:
+            buffer = piece
+            flush()
+        buffer = pieces[-1]
+        if SENTENCE_END.search(buffer) or len(buffer) > SOFT_MAX:
+            flush()
+        prev_end = end
+    flush()
+    return result
+
+
+def load_script(path):
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    ext = path.suffix.lower()
+    if ext == ".json3":
+        cues = parse_json3(raw)
+    elif ext in (".vtt", ".srt"):
+        cues = parse_timed(raw, rolling=ext == ".vtt")
+    else:
+        # ただの文章は、改行を文の切れ目として扱う
+        cues = [(i * 10, i * 10, clean(line)) for i, line in enumerate(raw.splitlines()) if clean(line)]
+    return to_sentences(cues)
+
+
+# ---- 字幕の取得 ----
+
+def pick_caption(info):
+    """(言語, 自動字幕か, 説明) を返す。投稿者の字幕 → 元言語の自動字幕 → 自動翻訳 の順。"""
+    manual = [k for k in info.get("subtitles") or {} if re.fullmatch(r"ja(-.+)?", k)]
+    if manual:
+        return sorted(manual, key=len)[0], False, "投稿者の字幕"
+    auto = info.get("automatic_captions") or {}
+    if "ja-orig" in auto:
+        return "ja-orig", True, "自動字幕"
+    if "ja" in auto:
+        original = (info.get("language") or "ja").startswith("ja")
+        return "ja", True, "自動字幕" if original else "自動翻訳の字幕 (元は日本語以外)"
+    return None
+
+
+def yt_dlp(args):
+    if not shutil.which("yt-dlp"):
+        raise UserError("yt-dlp が必要です。'brew install yt-dlp deno' で導入してください")
+    done = subprocess.run(["yt-dlp", "--no-warnings", "--ignore-no-formats-error", *args],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        detail = done.stderr.strip().splitlines()
+        raise UserError("動画の情報か字幕を取得できませんでした\n  %s\n  'brew upgrade yt-dlp' で直ることがあります"
+                        % (detail[-1] if detail else "原因不明"))
+    return done.stdout
+
+
+def fetch(url, refresh):
+    """字幕を取得して (題名, 字幕ファイル, 作業場所) を返す。2回目以降は保存済みを使う。"""
+    slot = CACHE / hashlib.sha256(url.encode()).hexdigest()[:16]
+    meta = slot / "meta.json"
+    if meta.exists() and not refresh:
+        saved = json.loads(meta.read_text(encoding="utf-8"))
+        if (slot / saved["file"]).exists():
+            log("字幕: %s (保存済み)" % saved["kind"])
+            return saved["title"], slot / saved["file"], slot
+    slot.mkdir(parents=True, exist_ok=True)
+    log("字幕を取得しています…")
+    raw = yt_dlp(["--no-playlist", "--skip-download", "-J", "--", url])
+    info = json.loads(raw)
+    if info.get("_type") == "playlist":
+        raise UserError("再生リストには対応していません。動画のURLを指定してください")
+    choice = pick_caption(info)
+    if not choice:
+        raise UserError("この動画には日本語の字幕がありません。字幕ファイル (.srt / .vtt / .txt) を渡すこともできます")
+    lang, auto, kind = choice
+    with tempfile.TemporaryDirectory(dir=slot) as tmp:
+        saved_info = Path(tmp) / "info.json"
+        saved_info.write_text(raw, encoding="utf-8")
+        yt_dlp(["--load-info-json", str(saved_info), "--skip-download",
+                "--write-auto-subs" if auto else "--write-subs",
+                "--sub-langs", re.escape(lang).replace(r"\-", "-"),
+                "--sub-format", "json3/vtt/srt", "-o", str(Path(tmp) / "caption.%(ext)s")])
+        found = [p for p in Path(tmp).glob("caption.*") if p.suffix in (".json3", ".vtt", ".srt")]
+        if not found:
+            raise UserError("字幕を保存できませんでした。時間をおいて試してください")
+        target = slot / ("caption" + found[0].suffix)
+        found[0].replace(target)
+    title = info.get("title") or url
+    meta.write_text(json.dumps({"title": title, "kind": kind, "file": target.name, "url": url},
+                               ensure_ascii=False), encoding="utf-8")
+    log("字幕: %s" % kind)
+    return title, target, slot
+
+
+# ---- 合成 ----
+
+class Voicevox:
+    def __init__(self, host, speaker, speed, chunks):
+        self.host, self.speaker, self.speed, self.chunks = host.rstrip("/"), speaker, speed, chunks
+        self.spent = self.made = 0.0
+
+    def check(self):
+        try:
+            urllib.request.urlopen(self.host + "/version", timeout=3).close()
+        except OSError:
+            raise UserError("VOICEVOXに接続できません (%s)。アプリを起動してください" % self.host)
+
+    def _post(self, path, params, body=None):
+        request = urllib.request.Request(
+            "%s%s?%s" % (self.host, path, urllib.parse.urlencode(params)),
+            data=body or b"", headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(request, timeout=300) as response:
+            return response.read()
+
+    def synthesize(self, text, reuse=True):
+        key = hashlib.sha256(json.dumps([self.speaker, self.speed, text]).encode()).hexdigest()[:24]
+        target = self.chunks / (key + ".wav")
+        if reuse and target.exists():
+            return target
+        began = time.monotonic()
+        query = json.loads(self._post("/audio_query", {"text": text, "speaker": self.speaker}))
+        query["speedScale"] = self.speed
+        audio = self._post("/synthesis", {"speaker": self.speaker}, json.dumps(query).encode())
+        # 途中で止めても壊れた音声が残らないよう、書き終えてから名前を変える
+        part = target.with_name("%s.%d.part" % (key, os.getpid()))
+        part.write_bytes(audio)
+        part.replace(target)
+        self.spent += time.monotonic() - began
+        self.made += duration(target)
+        return target
+
+
+def duration(path):
+    with wave.open(str(path), "rb") as w:
+        return w.getnframes() / w.getframerate()
+
+
+class Synth(threading.Thread):
+    """再生より先に、順番に合成を進める。"""
+
+    def __init__(self, engine, sentences):
+        super().__init__(daemon=True)
+        self.engine, self.sentences = engine, sentences
+        self.results, self.error = {}, None
+        self.changed = threading.Condition()
+
+    def run(self):
+        for i, text in enumerate(self.sentences):
+            try:
+                result = self.engine.synthesize(text)
+            except urllib.error.HTTPError as e:
+                log("  %d文目を合成できず、飛ばします (HTTP %d): %s" % (i + 1, e.code, text[:30]))
+                result = None
+            except Exception as e:  # スレッド内の失敗は、待っている側へ渡す
+                with self.changed:
+                    self.error = e
+                    self.changed.notify_all()
+                return
+            with self.changed:
+                self.results[i] = result
+                self.changed.notify_all()
+
+    def get(self, i):
+        with self.changed:
+            while i not in self.results:
+                if self.error:
+                    raise UserError("合成が止まりました: %s" % self.error)
+                self.changed.wait(0.5)
+            return self.results[i]
+
+
+# ---- 再生 (順番待ちの仕組みは bin/vv と共通) ----
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except PermissionError:
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def read(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def reap():
+    for ticket in QUEUE.iterdir():
+        content = read(ticket)
+        if content and not alive(content.split()[0]):
+            ticket.unlink(missing_ok=True)
+    if LOCK.is_dir():
+        owner = read(LOCK / "pid")
+        # pidを書く直前のロックを消さないよう、空のときは少し待つ
+        try:
+            stale = not alive(owner) if owner else time.time() - LOCK.stat().st_mtime > 2
+        except OSError:
+            return
+        if stale:
+            shutil.rmtree(LOCK, ignore_errors=True)
+
+
+class Player:
+    """1文ごとに順番を取り直す。長い動画の途中でも、Claude Codeの読み上げが割り込める。"""
+
+    def __init__(self):
+        self.started = time.time() * 1000
+        self.ticket = self.process = None
+        self.pid_file = STATE / ("tag-%s.pid" % TAG)
+
+    def cancelled(self):
+        for name in ("cancel-all", "cancel-tag-" + TAG):
+            stamp = read(STATE / name)
+            if stamp.isdigit() and int(stamp) >= self.started:
+                return True
+        return False
+
+    def play(self, path):
+        """再生し終えたらTrue。vv cancelで止められたらFalse。"""
+        QUEUE.mkdir(parents=True, exist_ok=True)
+        name = "%016d-%d" % (time.time() * 1000, os.getpid())
+        self.ticket = QUEUE / name
+        self.ticket.write_text("%d %s\n" % (os.getpid(), TAG))
+        try:
+            while True:
+                reap()
+                if self.cancelled() or not self.ticket.exists():
+                    return False
+                if min(p.name for p in QUEUE.iterdir()) == name:
+                    try:
+                        LOCK.mkdir()
+                        break
+                    except FileExistsError:
+                        pass
+                time.sleep(0.05)
+            (LOCK / "pid").write_text(str(os.getpid()))
+            self.process = subprocess.Popen([PLAYER, str(path)])
+            self.pid_file.write_text(str(self.process.pid))
+            code = self.process.wait()
+            if self.cancelled():
+                return False
+            if code != 0:
+                raise UserError("音声を再生できませんでした (%s, 終了コード %d)" % (PLAYER, code))
+            return True
+        finally:
+            self.close()
+
+    def close(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+        self.process = None
+        if self.ticket:
+            self.ticket.unlink(missing_ok=True)
+            self.ticket = None
+            self.pid_file.unlink(missing_ok=True)
+        if read(LOCK / "pid") == str(os.getpid()):
+            shutil.rmtree(LOCK, ignore_errors=True)
+
+
+# ---- 書き出し ----
+
+def export(paths, out):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        merged = Path(tmp) / "all.wav"
+        with wave.open(str(merged), "wb") as w:
+            for i, path in enumerate(paths):
+                with wave.open(str(path), "rb") as r:
+                    if i == 0:
+                        w.setparams(r.getparams())
+                    w.writeframes(r.readframes(r.getnframes()))
+        if out.suffix.lower() == ".m4a":
+            subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(merged), str(out)], check=True)
+        else:
+            shutil.move(str(merged), str(out))
+
+
+# ---- 入口 ----
+
+def settings():
+    values = {"speaker": 126, "speed": 1.3, "host": "http://127.0.0.1:50021"}
+    try:
+        saved = json.loads(CONFIG.read_text(encoding="utf-8"))
+        values.update({k: saved[k] for k in values if saved.get(k) is not None})
+    except (OSError, ValueError):
+        pass
+    for key in values:
+        values[key] = os.environ.get("VV_" + key.upper()) or values[key]
+    return values
+
+
+def parse_args(argv):
+    base = settings()
+    p = argparse.ArgumentParser(
+        prog="vv yt", description="YouTube動画の字幕を、VOICEVOXの声で読み直す")
+    p.add_argument("source", metavar="URL|ファイル", help="動画のURL、または字幕ファイル (.srt .vtt .json3 .txt)")
+    p.add_argument("-s", "--speaker", type=int, default=int(base["speaker"]), help="話者ID")
+    p.add_argument("--speed", type=float, default=float(base["speed"]), help="話速 0.5-2.0")
+    p.add_argument("-H", "--host", default=base["host"], help="VOICEVOX engine URL")
+    p.add_argument("-o", "--out", type=Path, help="再生せず、1つの .wav か .m4a に書き出す")
+    p.add_argument("--from", dest="first", type=int, default=1, metavar="N", help="N文目から始める")
+    p.add_argument("--script", action="store_true", help="台本だけを表示する")
+    p.add_argument("--check", action="store_true",
+                   help="先頭%d文を合成し、再生に追いつく速さかを測る" % CHECK_SENTENCES)
+    p.add_argument("--refresh", action="store_true", help="保存済みの字幕を使わず取り直す")
+    return p.parse_args(argv)
+
+
+def run(argv):
+    args = parse_args(argv)
+    if re.match(r"https?://", args.source):
+        title, caption, slot = fetch(args.source, args.refresh)
+    else:
+        caption = Path(args.source).expanduser()
+        if not caption.is_file():
+            raise UserError("URLでもファイルでもありません: %s" % args.source)
+        title = caption.name
+        slot = CACHE / hashlib.sha256(str(caption.resolve()).encode()).hexdigest()[:16]
+
+    sentences = load_script(caption)
+    if not sentences:
+        raise UserError("字幕から読み上げる文を取り出せませんでした")
+    if not 1 <= args.first <= len(sentences):
+        raise UserError("--from は 1 から %d の間で指定してください" % len(sentences))
+    if args.script:
+        for i, s in enumerate(sentences, 1):
+            print("%d\t%s" % (i, s))
+        return 0
+
+    log("%s (%d文)" % (title, len(sentences)))
+    chunks = slot / "chunks"
+    chunks.mkdir(parents=True, exist_ok=True)
+    engine = Voicevox(args.host, args.speaker, args.speed, chunks)
+    engine.check()
+    sentences = sentences[args.first - 1:]
+
+    if args.check:
+        for s in sentences[:CHECK_SENTENCES]:
+            engine.synthesize(s, reuse=False)
+        ratio = engine.made / engine.spent
+        log("合成 %.1f秒 → 音声 %.1f秒 (再生の%.1f倍の速さ)" % (engine.spent, engine.made, ratio))
+        log("途切れずに聴けます" if ratio >= 1.2 else
+            "再生に追いつかず途切れます。-o で書き出してから聴くか、VOICEVOXをGPUモードにしてください")
+        return 0
+
+    if args.out:
+        if args.out.suffix.lower() not in (".wav", ".m4a"):
+            raise UserError("書き出し先は .wav か .m4a にしてください")
+        if args.out.suffix.lower() == ".m4a" and not shutil.which("afconvert"):
+            raise UserError(".m4a の書き出しにはmacOSの afconvert が必要です。.wav を指定してください")
+    elif not shutil.which(PLAYER):
+        raise UserError("%s が見つかりません。-o でファイルに書き出してください" % PLAYER)
+
+    synth = Synth(engine, sentences)
+    player = Player()
+    synth.start()
+    made = []
+    try:
+        for i, s in enumerate(sentences):
+            path = synth.get(i)
+            if args.out:
+                if (i + 1) % 20 == 0:
+                    log("合成 %d/%d" % (i + 1, len(sentences)))
+            elif path:
+                print("%d\t%s" % (i + args.first, s), flush=True)
+                if not player.play(path):
+                    log("停止しました。続きは --from %d で聴けます" % (i + args.first))
+                    return 0
+            if path:
+                made.append(path)
+    except KeyboardInterrupt:
+        log("\n停止しました。続きは --from %d で聴けます" % (i + args.first))
+        return 130
+    finally:
+        player.close()
+
+    if not made:
+        raise UserError("1文も合成できませんでした。話者ID %d があるか 'vv -l' で確かめてください" % args.speaker)
+    if args.out:
+        export(made, args.out)
+        print(args.out)
+    if len(made) < len(sentences):
+        log("%d文は合成できず、含まれていません" % (len(sentences) - len(made)))
+    return 0
+
+
+def main():
+    # vv cancel はSIGTERMを送る。Ctrl-Cと同じ後始末を通す
+    def stop(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        return run(sys.argv[1:])
+    except UserError as e:
+        log("Error: %s" % e)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        return 0
+
+
+if __name__ == "__main__":
+    # 合成スレッドの応答待ちに引きずられず、すぐ終了する
+    status = main()
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        pass
+    os._exit(status)

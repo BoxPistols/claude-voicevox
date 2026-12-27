@@ -41,6 +41,7 @@ flowchart LR
 - `jq` (`brew install jq`)
 - `curl` / `python3` / `perl` — macOS 標準で入っています
 - [Claude Code](https://claude.com/claude-code) — 自動読み上げを使う場合のみ
+- `yt-dlp` / `deno` (`brew install yt-dlp deno`) — `vv yt`を使う場合のみ
 
 ## インストール
 
@@ -87,6 +88,7 @@ vv -l                                # 話者一覧
 | `vv cancel` | 再生中・待機中・合成中の読み上げをすべて止める |
 | `vv cancel --tag ID` | 指定したセッションの読み上げだけを止める |
 | `vv queue` | 順番待ちの一覧を出す |
+| `vv yt URL` | YouTube動画の字幕を読み直す（[docs/youtube.md](docs/youtube.md)） |
 | `vv config show` | 今の設定を出す |
 | `vv config speaker ID` | 話者を固定する |
 | `vv config speed 値` | 話速を固定する（0.5〜2.0、1.0が標準） |
@@ -224,6 +226,7 @@ export OPENAI_API_KEY="sk-..."
 ## ドキュメント
 
 - [docs/setup.md](docs/setup.md) — ゼロから環境を作る手順
+- [docs/youtube.md](docs/youtube.md) — YouTube動画を別の声で聴く
 - [docs/architecture.md](docs/architecture.md) — キューの設計と、なぜこの作りにしたか
 - [docs/troubleshooting.md](docs/troubleshooting.md) — 音が出ないときの切り分け
 
