@@ -10,7 +10,7 @@
 curl -s http://127.0.0.1:50021/version
 ```
 
-無反応なら VOICEVOX アプリを起動します。
+無反応なら VOICEVOX アプリを起動します。`vv engines` なら、AivisSpeech も含めてまとめて確かめられます。
 
 ### 2. vv 単体で鳴るか
 
@@ -19,7 +19,7 @@ vv "テストです"
 ```
 
 鳴らない場合はエラーメッセージが出ているはずです。
-`Error: VOICEVOX engine に接続できません` ならエンジン側、
+`Error: VOICEVOX に接続できません` ならエンジン側、
 何も出ずに無音ならシステムの音量や出力先を確認します。
 
 ### 3. 有効化フラグはあるか
@@ -28,7 +28,7 @@ vv "テストです"
 ls -l ~/.voicevoice_enabled
 ```
 
-無ければ `touch ~/.voicevoice_enabled` で作ります。
+無ければ `vv on` で作ります。
 
 ### 4. フックは登録されているか
 
@@ -53,6 +53,16 @@ echo "exit=$?"
 フックはコマンドをフルパスで探します。
 `~/.local/bin` に `vv` が無い、あるいは別の場所に入れた場合は無音のまま終了します。
 `command -v vv` で実体の場所を確認してください。
+
+## 同じ応答が2回読まれる
+
+別の読み上げも Stop フックに登録されています。
+
+```bash
+jq -r '.hooks.Stop[].hooks[].command' ~/.claude/settings.json
+```
+
+`voicevoice-hook.sh` のほかに `speak-reply.mjs` などがあれば、どちらか一方を外します。
 
 ## 喋り出すのが遅い
 

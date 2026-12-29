@@ -2,7 +2,11 @@
 
 macOS の素の状態から、Claude Code の応答が読み上げられるまでの手順です。
 
-## 1. VOICEVOX を入れる
+## 1. VOICEVOX か AivisSpeech を入れる
+
+どちらか一方で動きます。両方入れて使い分けることもできます。
+
+### VOICEVOX
 
 [voicevox.hiroshiba.jp](https://voicevox.hiroshiba.jp/) からアプリを入れて起動します。
 アプリを起動している間、ローカルに HTTP エンジンが立ちます。
@@ -13,6 +17,14 @@ curl -s http://127.0.0.1:50021/version
 ```
 
 返らない場合は VOICEVOX アプリが起動していません。
+
+### AivisSpeech
+
+[aivis-project.com](https://aivis-project.com/) からアプリを入れて起動します。初回は音声モデルを取り込むので、数分かかることがあります。
+
+```bash
+curl -s http://127.0.0.1:10101/version
+```
 
 ## 2. jq を入れる
 
@@ -52,14 +64,23 @@ vv config speaker 3
 vv config speed 1.3
 ```
 
+AivisSpeech は話者IDが別なので、別に決めます。
+
+```bash
+vv -e aivis -l
+vv config aivisSpeaker 888753760   # 一覧で確かめたID
+```
+
+どちらを使うかは `vv config engine auto|voicevox|aivis` で決めます。`auto` は VOICEVOX を先に試し、起動していなければ AivisSpeech を使います。
+
 ## 5. 自動読み上げを有効にする
 
 ```bash
-touch ~/.voicevoice_enabled
+vv on
 ```
 
 Claude Code を起動して何か聞いてみてください。応答の完了時に読み上げが始まります。
-止めたいときは `rm ~/.voicevoice_enabled` です。
+止めたいときは `vv off` です。
 
 ## 6. 動作確認とデバッグ
 

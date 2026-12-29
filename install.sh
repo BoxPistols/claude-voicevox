@@ -43,11 +43,13 @@ if [ -n "$MISSING" ]; then
   exit 1
 fi
 
-if curl -s -m 2 "$HOST/version" >/dev/null 2>&1; then
-  say "OK   VOICEVOX engine ($HOST) 応答あり"
-else
-  say "警告 VOICEVOX engine ($HOST) に接続できません"
-  say "     VOICEVOX アプリを起動してから使ってください"
+AIVIS_HOST="${VV_AIVIS_HOST:-http://127.0.0.1:10101}"
+FOUND=0
+if curl -s -f -m 2 "$HOST/version" >/dev/null 2>&1; then say "OK   VOICEVOX ($HOST) 応答あり"; FOUND=1; fi
+if curl -s -f -m 2 "$AIVIS_HOST/version" >/dev/null 2>&1; then say "OK   AivisSpeech ($AIVIS_HOST) 応答あり"; FOUND=1; fi
+if [ "$FOUND" = 0 ]; then
+  say "警告 VOICEVOX にも AivisSpeech にも接続できません"
+  say "     どちらかのアプリを起動してから使ってください"
 fi
 
 echo "==> vv コマンドの配置"
@@ -92,7 +94,9 @@ run mkdir -p "$(dirname "$SETTINGS")"
 if [ "$DRY" = 1 ]; then
   say "[dry-run] Stop フックに $HOOK_CMD を登録"
 else
-  cp "$SETTINGS" "$SETTINGS.bak"
+  # 前からある控えを上書きしないよう、日時を付けて残す
+  BAK="$SETTINGS.$(date +%Y%m%d-%H%M%S).bak"
+  cp "$SETTINGS" "$BAK"
   jq --arg cmd "$HOOK_CMD" '
     .hooks = (.hooks // {})
     | .hooks.Stop = (.hooks.Stop // [])
@@ -103,9 +107,13 @@ else
         hooks: [{ type: "command", command: $cmd, timeout: 10 }]
       }]
       end
-  ' "$SETTINGS.bak" > "$SETTINGS.tmp"
+  ' "$BAK" > "$SETTINGS.tmp"
   mv "$SETTINGS.tmp" "$SETTINGS"
-  say "登録 Stop -> $HOOK_CMD (元の設定は $SETTINGS.bak)"
+  say "登録 Stop -> $HOOK_CMD (元の設定は $BAK)"
+  if jq -e 'any(.hooks.Stop[]?.hooks[]?; (.command // "") | test("speak-reply"))' "$SETTINGS" >/dev/null; then
+    say "警告 別の読み上げ (speak-reply.mjs) も Stop フックに登録されています。応答が二重に読まれます"
+    say "     どちらか一方を settings.json から外してください"
+  fi
 fi
 
 echo "==> 設定ファイル"
@@ -123,13 +131,10 @@ cat <<'DONE'
 
   vv "こんにちは"          動作確認
   vv -l                    話者一覧
+  vv engines               VOICEVOX / AivisSpeech の起動状態
+  vv config engine aivis   AivisSpeech を使う (既定は auto)
   vv config speaker 3      話者を変更
   vv config speed 1.3      話速を変更
-  voicevoice on            Claude Code の自動読み上げを有効化
-  voicevoice off           無効化
-
-自動読み上げの ON/OFF は $HOME/.voicevoice_enabled の有無で切り替わります。
-voicevoice 本体を入れていない場合は次で代用できます:
-  touch ~/.voicevoice_enabled    # ON
-  rm ~/.voicevoice_enabled       # OFF
+  vv on                    Claude Code の自動読み上げを有効化
+  vv off                   無効化
 DONE

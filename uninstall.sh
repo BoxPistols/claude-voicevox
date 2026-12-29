@@ -19,7 +19,8 @@ say() { printf '  %s\n' "$1"; }
 echo "==> フックの解除"
 HOOK_CMD="$HOOK_DIR/voicevoice-hook.sh"
 if [ -f "$SETTINGS" ] && command -v jq >/dev/null 2>&1; then
-  cp "$SETTINGS" "$SETTINGS.bak"
+  BAK="$SETTINGS.$(date +%Y%m%d-%H%M%S).bak"
+  cp "$SETTINGS" "$BAK"
   jq --arg cmd "$HOOK_CMD" '
     if .hooks.Stop then
       .hooks.Stop = ([ .hooks.Stop[]
@@ -27,9 +28,9 @@ if [ -f "$SETTINGS" ] && command -v jq >/dev/null 2>&1; then
         | select((.hooks | length) > 0) ])
       | if (.hooks.Stop | length) == 0 then del(.hooks.Stop) else . end
     else . end
-  ' "$SETTINGS.bak" > "$SETTINGS.tmp"
+  ' "$BAK" > "$SETTINGS.tmp"
   mv "$SETTINGS.tmp" "$SETTINGS"
-  say "settings.json から削除 (元の設定は $SETTINGS.bak)"
+  say "settings.json から削除 (元の設定は $BAK)"
 fi
 
 echo "==> ファイルの削除"
