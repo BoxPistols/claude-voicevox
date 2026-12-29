@@ -58,7 +58,7 @@ cd claude-voicevox
 1. 依存コマンドと、VOICEVOX / AivisSpeech の疎通を確認する
 2. `bin/vv` を `~/.local/bin/vv` に配置する
 3. `hooks/voicevoice-hook.sh` を `~/.claude/hooks/` に配置する
-4. `~/.claude/settings.json` の `Stop` フックに登録する (元の設定は日時を付けた `.bak` に退避)
+4. `~/.claude/settings.json` の `Stop` フックに登録する (元の設定は`settings.json.bak-日時` の名前で退避)
 5. `~/.config/voicevoice/config.json` を作成する (既存があれば維持)
 
 何が起きるかだけ見たい場合は `./install.sh --dry-run`、
@@ -138,7 +138,8 @@ vv engines                           # どちらが起動していて、どち�
 
 | したいこと | 操作 |
 | --- | --- |
-| 声を固定する | `vv -l`でIDを探し、`vv config speaker ID` |
+| VOICEVOXの声を固定する | `vv -e voicevox -l`でIDを探し、`vv config speaker ID` |
+| AivisSpeechの声を固定する | `vv -e aivis -l`でIDを探し、`vv config aivisSpeaker ID` |
 | 少し速く喋らせる | `vv config speed 1.2` |
 | 今の読み上げをすぐ止める | `vv cancel` |
 | 止まらないときの最終手段 | `killall afplay`（`vv`以外の`afplay`の音も止まる） |

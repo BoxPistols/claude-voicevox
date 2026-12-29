@@ -95,7 +95,7 @@ if [ "$DRY" = 1 ]; then
   say "[dry-run] Stop フックに $HOOK_CMD を登録"
 else
   # 前からある控えを上書きしないよう、日時を付けて残す
-  BAK="$SETTINGS.$(date +%Y%m%d-%H%M%S).bak"
+  BAK=$(mktemp "$SETTINGS.bak-$(date +%Y%m%d-%H%M%S).XXXXXX")
   cp "$SETTINGS" "$BAK"
   jq --arg cmd "$HOOK_CMD" '
     .hooks = (.hooks // {})
@@ -110,7 +110,7 @@ else
   ' "$BAK" > "$SETTINGS.tmp"
   mv "$SETTINGS.tmp" "$SETTINGS"
   say "登録 Stop -> $HOOK_CMD (元の設定は $BAK)"
-  if jq -e 'any(.hooks.Stop[]?.hooks[]?; (.command // "") | test("speak-reply"))' "$SETTINGS" >/dev/null; then
+  if jq -e --arg cmd "$HOOK_CMD" 'any(.hooks.Stop[]?.hooks[]?; (.command // "") | . != $cmd and test("speak-reply"))' "$SETTINGS" >/dev/null; then
     say "警告 別の読み上げ (speak-reply.mjs) も Stop フックに登録されています。応答が二重に読まれます"
     say "     どちらか一方を settings.json から外してください"
   fi

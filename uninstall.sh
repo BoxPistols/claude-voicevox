@@ -19,7 +19,7 @@ say() { printf '  %s\n' "$1"; }
 echo "==> フックの解除"
 HOOK_CMD="$HOOK_DIR/voicevoice-hook.sh"
 if [ -f "$SETTINGS" ] && command -v jq >/dev/null 2>&1; then
-  BAK="$SETTINGS.$(date +%Y%m%d-%H%M%S).bak"
+  BAK=$(mktemp "$SETTINGS.bak-$(date +%Y%m%d-%H%M%S).XXXXXX")
   cp "$SETTINGS" "$BAK"
   jq --arg cmd "$HOOK_CMD" '
     if .hooks.Stop then

@@ -3,6 +3,7 @@
 # 音は鳴らない。実環境の設定にも触れない。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+for v in ${!VV_@}; do unset "$v"; done   # 使う人の環境変数に結果を左右されないようにする
 T=$(mktemp -d); export HOME="$T/home"; mkdir -p "$HOME" "$T/bin"
 printf '#!/bin/sh\necho "$1" >> "%s/played"\n' "$T" > "$T/bin/afplay"; chmod +x "$T/bin/afplay"
 export PATH="$T/bin:$PATH" LOG="$T/log"; : > "$LOG"; : > "$T/played"
@@ -26,6 +27,8 @@ conf $DOWN ',"engine":"voicevox"'; bin/vv "き" 2>/dev/null; is "voicevox に固
 conf $UP; bin/vv config engine xxx 2>/dev/null; is "知らないエンジン名は断る" "$?" "1"
 bin/vv config speaker abc 2>/dev/null; is "話者に数値以外は断る" "$?" "1"
 is "断ったあとも設定は残る" "$(jq -r .speaker "$VV_CONFIG")" "3"
+bin/vv -e >/dev/null 2>&1 & P=$!; for _ in $(seq 30); do kill -0 $P 2>/dev/null || break; sleep 0.1; done
+if kill $P 2>/dev/null; then R=終わらない; else wait $P; R=$?; fi; is "値の無い -e は断って終わる" "$R" "1"
 is "engines の表示" "$(bin/vv engines | tail -1)" "使われる方: VOICEVOX (設定: auto)"
 
 : > "$T/played"
@@ -40,6 +43,10 @@ S="$T/settings.json"; echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","comma
 OUT=$(VV_SETTINGS="$S" VV_BIN_DIR="$T/b" VV_HOOK_DIR="$T/h" ./install.sh)
 is "二重の読み上げを知らせる" "$(printf '%s' "$OUT" | grep -c '二重に読まれます')" "1"
 is "前からある控えを上書きしない" "$(cat "$S.bak")" "前の控え"
+printf '#!/bin/sh\necho 20260101-000000\n' > "$T/bin/date"; chmod +x "$T/bin/date"; N=$(ls "$S".bak-* | wc -l)
+for _ in 1 2; do VV_SETTINGS="$S" VV_BIN_DIR="$T/b" VV_HOOK_DIR="$T/h" ./install.sh >/dev/null; done; rm "$T/bin/date"
+is "同じ秒でも控えが増える" "$(($(ls "$S".bak-* | wc -l) - N))" "2"
+is "自分のフックは二重と数えない" "$(VV_SETTINGS="$T/s2.json" VV_BIN_DIR="$T/b" VV_HOOK_DIR="$T/speak-reply/h" ./install.sh | grep -c '二重に読まれます')" "0"
 VV_SETTINGS="$S" VV_BIN_DIR="$T/b" VV_HOOK_DIR="$T/h" ./uninstall.sh >/dev/null
 is "外すのは自分のフックだけ" "$(jq -r '[.hooks.Stop[].hooks[].command] | join(",")' "$S")" "node ~/.claude/voice/speak-reply.mjs"
 [ $NG = 0 ] && echo "すべて合格"; exit $NG

@@ -52,7 +52,7 @@ source ~/.zshrc
 ## 4. 話者と話速を決める
 
 ```bash
-vv -l                      # 話者一覧
+vv -e voicevox -l          # VOICEVOX の話者一覧
 vv -s 3 "話者3番のテストです"
 vv -s 3 --speed 1.5 "話速を上げたテストです"
 ```
@@ -67,8 +67,9 @@ vv config speed 1.3
 AivisSpeech は話者IDが別なので、別に決めます。
 
 ```bash
-vv -e aivis -l
-vv config aivisSpeaker 888753760   # 一覧で確かめたID
+vv -e aivis -l                     # AivisSpeech の話者一覧
+vv -e aivis -s 888753760 "テスト"  # 一覧で確かめたID
+vv config aivisSpeaker 888753760
 ```
 
 どちらを使うかは `vv config engine auto|voicevox|aivis` で決めます。`auto` は VOICEVOX を先に試し、起動していなければ AivisSpeech を使います。
