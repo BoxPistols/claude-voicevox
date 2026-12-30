@@ -63,7 +63,11 @@ class ScriptTest(unittest.TestCase):
         pick = vv_yt.pick_caption
         self.assertEqual(pick({"subtitles": {"ja": []}, "automatic_captions": {"ja-orig": []}})[:2], ("ja", False))
         self.assertEqual(pick({"automatic_captions": {"ja": [], "ja-orig": []}})[:2], ("ja-orig", True))
-        self.assertIn("自動翻訳", pick({"language": "en", "automatic_captions": {"ja": []}})[2])
+        foreign = {"language": "en-US", "automatic_captions": {"ja": [], "en-orig": [], "en": []}}
+        self.assertIn("自動翻訳", pick(foreign)[2])
+        self.assertEqual(pick(foreign, True)[:2], ("en-orig", True))
+        self.assertEqual(pick({**foreign, "subtitles": {"en": []}}, True)[:2], ("en", False))
+        self.assertEqual(pick({**foreign, "subtitles": {"en": [], "ja": []}}, True)[:2], ("ja", False))
         self.assertIsNone(pick({"subtitles": {"live_chat": [], "en": []}}))
 
 
@@ -75,8 +79,15 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(vv_yt.video_urls(text), [same] * 3)
 
 
+    def test_paragraphs_keep_every_word(self):
+        cues = [(i, i + 1, "This is sentence %d." % i) for i in range(100)]
+        parts = vv_yt.paragraphs(cues)
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(" ".join(parts), " ".join(c[2] for c in cues))
+
+
 class Engine(BaseHTTPRequestHandler):
-    speeds, count = [], 0
+    speeds, count, translations, reject_style = [], 0, [], False
 
     def reply(self, body, code=200):
         self.send_response(code)
@@ -90,6 +101,15 @@ class Engine(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         url = urlparse(self.path)
+        if url.path == "/v2/translate":
+            if self.headers["Authorization"] != "DeepL-Auth-Key secret:fx":
+                return self.reply(b"{}", 403)
+            data = json.loads(body)
+            if Engine.reject_style and "custom_instructions" in data:
+                return self.reply(b"{}", 400)
+            Engine.translations.append(data)
+            answer = {"translations": [{"text": "これは訳文です。Reactの話をします。"}]}
+            return self.reply(json.dumps(answer).encode())
         if url.path == "/audio_query":
             text = parse_qs(url.query)["text"][0]
             return self.reply(b"{}", 422) if "失敗" in text else self.reply(b'{"speedScale": 1}')
@@ -109,7 +129,7 @@ class CommandTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        Engine.speeds, Engine.count = [], 0
+        Engine.speeds, Engine.count, Engine.translations, Engine.reject_style = [], 0, [], False
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.addCleanup(self.server.server_close)
@@ -235,7 +255,7 @@ esac""" % info)
     def test_iphone_reports_unsupported_video(self):
         folder = self.iphone('{"title":"x","subtitles":{"en":[]}}')
         self.assertEqual(self.send(folder, "https://youtu.be/abcdefghijk").returncode, 1)
-        self.assertIn("日本語の字幕がありません", (folder / "失敗 abcdefghijk.txt").read_text(encoding="utf-8"))
+        self.assertIn("使える字幕がありません", (folder / "失敗 abcdefghijk.txt").read_text(encoding="utf-8"))
         self.assertEqual(self.vv("iphone", "run").stderr, "")
 
     def test_iphone_waits_for_voicevox(self):
@@ -257,6 +277,24 @@ esac""" % info)
         self.assertFalse(path.exists())
         calls = (self.dir / "played.launchctl").read_text()
         self.assertIn("bootstrap gui/", calls)
+
+    def test_translates_foreign_captions_once(self):
+        self.text.write_text("So, um, let's talk about React.\nIt is fast.\n", encoding="utf-8")
+        self.assertIn("APIキー", self.vv("yt", self.text, "--script").stderr)
+        self.env.update(DEEPL_AUTH_KEY="wrong", VV_DEEPL_HOST=self.env["VV_HOST"])
+        self.assertIn("正しくありません", self.vv("yt", self.text, "--script").stderr)
+        self.env["DEEPL_AUTH_KEY"] = "secret:fx"
+        for _ in range(2):
+            done = self.vv("yt", self.text, "--script")
+            self.assertEqual(done.stdout, "1\tこれは訳文です。\n2\tReactの話をします。\n", done.stderr)
+        self.assertEqual(len(Engine.translations), 1)
+        self.assertEqual(Engine.translations[0]["text"], ["So, um, let's talk about React. It is fast."])
+
+    def test_translates_without_style_when_refused(self):
+        Engine.reject_style = True
+        self.text.write_text("Hello there.\n", encoding="utf-8")
+        self.env.update(DEEPL_AUTH_KEY="secret:fx", VV_DEEPL_HOST=self.env["VV_HOST"])
+        self.assertIn("これは訳文です。", self.vv("yt", self.text, "--script").stdout)
 
     def test_errors_are_explained(self):
         self.assertIn("ファイルでもありません", self.vv("yt", "nothing").stderr)

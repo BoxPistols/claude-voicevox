@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HOME = Path.home()
@@ -159,32 +160,135 @@ def to_sentences(cues):
     return result
 
 
-def load_script(path):
+def load_cues(path):
     raw = path.read_text(encoding="utf-8", errors="replace")
     ext = path.suffix.lower()
     if ext == ".json3":
-        cues = parse_json3(raw)
+        return parse_json3(raw)
     elif ext in (".vtt", ".srt"):
-        cues = parse_timed(raw, rolling=ext == ".vtt")
-    else:
-        # ただの文章は、改行を文の切れ目として扱う
-        cues = [(i * 10, i * 10, clean(line)) for i, line in enumerate(raw.splitlines()) if clean(line)]
+        return parse_timed(raw, rolling=ext == ".vtt")
+    # ただの文章は、改行を文の切れ目として扱う
+    return [(i * 10, i * 10, clean(line)) for i, line in enumerate(raw.splitlines()) if clean(line)]
+
+
+def load_script(path, title, slot):
+    cues = load_cues(path)
+    text = "".join(c[2] for c in cues)
+    # かなが少なければ日本語以外とみなす (中国語も漢字だけなので、かなで見分ける)
+    if text and len(re.findall(r"[ぁ-んァ-ヶ]", text)) < len(text) * 0.05:
+        cues = [(0, 0, p) for p in translate(cues, title, slot)]
     return to_sentences(cues)
+
+
+# ---- 翻訳 (DeepL) ----
+
+STYLE = [
+    "技術解説の動画を、日本語で話して聞かせる自然な話し言葉に訳す。直訳や翻訳調を避け、文末は「です・ます」にする。",
+    "耳で聞いて分かるよう、長い文は短く分け、日本語で不要な代名詞は省く。",
+    "Um、you know などの言いよどみと、同じ語の言い直しは訳さない。",
+    "製品名、ライブラリ名、関数名、コマンド名は訳さず、元の表記のまま残す。",
+]
+
+
+def deepl_key():
+    key = os.environ.get("DEEPL_AUTH_KEY")
+    if not key and shutil.which("security"):
+        key = subprocess.run(["security", "find-generic-password", "-s", "vv-deepl", "-w"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    return (key or "").strip()
+
+
+def paragraphs(cues):
+    """字幕の1行ごとではなく、話のまとまりで訳すために段落へまとめる。"""
+    result, buffer, prev_end = [], "", None
+    for start, end, text in cues:
+        pause = prev_end is not None and start - prev_end >= 2
+        ended = re.search(r"[.!?。！？]$", buffer)
+        if buffer and ((ended and len(buffer) > 600) or (pause and len(buffer) > 300) or len(buffer) > 1200):
+            result.append(buffer)
+            buffer = ""
+        buffer = join([buffer, text]) if buffer else text
+        prev_end = end
+    return result + [buffer] if buffer else result
+
+
+def deepl(key, text, context):
+    host = os.environ.get("VV_DEEPL_HOST") or (
+        "https://api-free.deepl.com" if key.endswith(":fx") else "https://api.deepl.com")
+    body = {"text": [text], "target_lang": "JA", "context": context, "formality": "prefer_more",
+            "split_sentences": "nonewlines", "model_type": "prefer_quality_optimized",
+            "custom_instructions": STYLE}
+    for attempt in range(5):
+        request = urllib.request.Request(
+            host + "/v2/translate", data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "DeepL-Auth-Key " + key})
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return json.loads(response.read())["translations"][0]["text"]
+        except urllib.error.HTTPError as e:
+            if e.code == 403:
+                raise UserError("DeepLのAPIキーが正しくありません")
+            if e.code == 456:
+                raise UserError("DeepLの利用枠を使い切りました")
+            if e.code == 400 and "custom_instructions" in body:
+                log("  翻訳の調子の指定が使えないため、指定なしで訳します")
+                del body["custom_instructions"]
+                continue
+            if e.code != 429 and e.code < 500:
+                raise UserError("DeepLで翻訳できませんでした (HTTP %d)" % e.code)
+        except OSError as e:
+            if attempt == 4:
+                raise UserError("DeepLに接続できません: %s" % e)
+        time.sleep(2 ** attempt)
+    raise UserError("DeepLが混み合っています。時間をおいて試してください")
+
+
+def translate(cues, title, slot):
+    source = paragraphs(cues)
+    digest = hashlib.sha256(json.dumps([STYLE, source]).encode()).hexdigest()
+    saved = slot / "translated.json"
+    if saved.exists():
+        cached = json.loads(saved.read_text(encoding="utf-8"))
+        if cached["digest"] == digest:
+            return cached["text"]
+    key = deepl_key()
+    if not key:
+        raise UserError("日本語以外の字幕です。訳すにはDeepLのAPIキーを登録してください (docs/youtube.md)")
+    log("DeepLで日本語に訳しています… (%d文字)" % sum(map(len, source)))
+    # 段落は別々に訳されるため、題名と直前の段落を文脈として渡す (文脈は課金対象外)
+    contexts = ["%s\n\n%s" % (title, source[i - 1] if i else "") for i in range(len(source))]
+    with ThreadPoolExecutor(4) as pool:
+        result = list(pool.map(lambda pair: deepl(key, *pair), zip(source, contexts)))
+    slot.mkdir(parents=True, exist_ok=True)
+    saved.write_text(json.dumps({"digest": digest, "text": result}, ensure_ascii=False), encoding="utf-8")
+    return result
 
 
 # ---- 字幕の取得 ----
 
-def pick_caption(info):
-    """(言語, 自動字幕か, 説明) を返す。投稿者の字幕 → 元言語の自動字幕 → 自動翻訳 の順。"""
+AUTO_TRANSLATED = "YouTubeの自動翻訳。DeepLのAPIキーを登録すると、より自然に訳せます"
+
+def pick_caption(info, can_translate=False):
+    """(言語, 自動字幕か, 説明) を返す。
+
+    日本語の投稿者字幕 → 日本語の自動字幕 → 元言語の字幕 (DeepLで訳せるとき) → YouTubeの自動翻訳 の順。
+    """
     manual = [k for k in info.get("subtitles") or {} if re.fullmatch(r"ja(-.+)?", k)]
     if manual:
         return sorted(manual, key=len)[0], False, "投稿者の字幕"
     auto = info.get("automatic_captions") or {}
     if "ja-orig" in auto:
         return "ja-orig", True, "自動字幕"
+    language = info.get("language") or next((k[:-5] for k in auto if k.endswith("-orig")), "")
+    if can_translate and language and not language.startswith("ja"):
+        base = language.split("-")[0]
+        for captions, automatic, kind in ((info.get("subtitles") or {}, False, "投稿者の字幕"),
+                                          (auto, True, "自動字幕")):
+            for code in (language + "-orig", base + "-orig", language, base):
+                if code in captions:
+                    return code, automatic, "%s (%s)" % (kind, base)
     if "ja" in auto:
-        original = (info.get("language") or "ja").startswith("ja")
-        return "ja", True, "自動字幕" if original else "自動翻訳の字幕 (元は日本語以外)"
+        return "ja", True, AUTO_TRANSLATED if language and not language.startswith("ja") else "自動字幕"
     return None
 
 
@@ -206,7 +310,8 @@ def fetch(url, refresh):
     meta = slot / "meta.json"
     if meta.exists() and not refresh:
         saved = json.loads(meta.read_text(encoding="utf-8"))
-        if (slot / saved["file"]).exists():
+        better = saved["kind"] == AUTO_TRANSLATED and deepl_key()  # キーの登録後は取り直す
+        if (slot / saved["file"]).exists() and not better:
             log("字幕: %s (保存済み)" % saved["kind"])
             return saved["title"], slot / saved["file"], slot
     slot.mkdir(parents=True, exist_ok=True)
@@ -215,9 +320,9 @@ def fetch(url, refresh):
     info = json.loads(raw)
     if info.get("_type") == "playlist":
         raise Unsupported("再生リストには対応していません。動画のURLを指定してください")
-    choice = pick_caption(info)
+    choice = pick_caption(info, bool(deepl_key()))
     if not choice:
-        raise Unsupported("この動画には日本語の字幕がありません。字幕ファイル (.srt / .vtt / .txt) を渡すこともできます")
+        raise Unsupported("この動画には使える字幕がありません。字幕ファイル (.srt / .vtt / .txt) を渡すこともできます")
     lang, auto, kind = choice
     with tempfile.TemporaryDirectory(dir=slot) as tmp:
         saved_info = Path(tmp) / "info.json"
@@ -474,7 +579,7 @@ def run(argv):
         title = caption.name
         slot = CACHE / hashlib.sha256(str(caption.resolve()).encode()).hexdigest()[:16]
 
-    sentences = load_script(caption)
+    sentences = load_script(caption, title, slot)
     if not sentences:
         raise UserError("字幕から読み上げる文を取り出せませんでした")
     if not 1 <= args.first <= len(sentences):
@@ -614,7 +719,7 @@ def wake_engine(engine):
 def make_audio(url, folder):
     base = settings()
     title, caption, slot = fetch(url, False)
-    sentences = load_script(caption)
+    sentences = load_script(caption, title, slot)
     if not sentences:
         raise Unsupported("字幕から読み上げる文を取り出せませんでした")
     chunks = slot / "chunks"
@@ -717,6 +822,8 @@ def iphone_on():
     STATE.mkdir(parents=True, exist_ok=True)
     # launchdは利用者のシェル設定を読まないため、今の環境を書き込んでおく
     env = {k: v for k, v in os.environ.items() if k == "PATH" or k.startswith("VV_")}
+    if os.environ.get("DEEPL_AUTH_KEY"):
+        log("注意: 環境変数のDeepLキーは常駐処理に渡しません。キーチェーンに登録してください (docs/youtube.md)")
     plist = agent_file()
     plist.parent.mkdir(parents=True, exist_ok=True)
     with open(plist, "wb") as f:
