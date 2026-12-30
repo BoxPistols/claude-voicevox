@@ -6,10 +6,12 @@ macOS標準のPython 3.9で動くよう、標準ライブラリだけを使う�
 """
 
 import argparse
+import fcntl
 import hashlib
 import html
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
@@ -38,6 +40,14 @@ CHECK_SENTENCES = 10
 
 class UserError(Exception):
     """利用者が対処できるエラー。メッセージだけを出して終了する。"""
+
+
+class Unsupported(UserError):
+    """動画側の理由で、やり直しても結果が変わらないもの。"""
+
+
+class EngineDown(UserError):
+    """VOICEVOXが応答しない。起動すれば続けられる。"""
 
 
 def log(message):
@@ -204,10 +214,10 @@ def fetch(url, refresh):
     raw = yt_dlp(["--no-playlist", "--skip-download", "-J", "--", url])
     info = json.loads(raw)
     if info.get("_type") == "playlist":
-        raise UserError("再生リストには対応していません。動画のURLを指定してください")
+        raise Unsupported("再生リストには対応していません。動画のURLを指定してください")
     choice = pick_caption(info)
     if not choice:
-        raise UserError("この動画には日本語の字幕がありません。字幕ファイル (.srt / .vtt / .txt) を渡すこともできます")
+        raise Unsupported("この動画には日本語の字幕がありません。字幕ファイル (.srt / .vtt / .txt) を渡すこともできます")
     lang, auto, kind = choice
     with tempfile.TemporaryDirectory(dir=slot) as tmp:
         saved_info = Path(tmp) / "info.json"
@@ -239,7 +249,7 @@ class Voicevox:
         try:
             urllib.request.urlopen(self.host + "/version", timeout=3).close()
         except OSError:
-            raise UserError("VOICEVOXに接続できません (%s)。アプリを起動してください" % self.host)
+            raise EngineDown("VOICEVOXに接続できません (%s)。アプリを起動してください" % self.host)
 
     def _post(self, path, params, body=None):
         request = urllib.request.Request(
@@ -410,17 +420,24 @@ def export(paths, out):
                         w.setparams(r.getparams())
                     w.writeframes(r.readframes(r.getnframes()))
         if out.suffix.lower() == ".m4a":
-            subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(merged), str(out)], check=True)
-        else:
-            shutil.move(str(merged), str(out))
+            small = Path(tmp) / "all.m4a"
+            done = subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", "-b", "64000", str(merged), str(small)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            if done.returncode != 0:
+                raise UserError(".m4a に変換できませんでした: %s" % done.stderr.strip())
+            merged = small
+        # 同期フォルダに書きかけのファイルを見せないよう、完成してから置く
+        shutil.move(str(merged), str(out))
 
 
 # ---- 入口 ----
 
 def settings():
+    # 動画は長く聴くので、話者はvv本体の設定と分ける。126は里石ユカ
     values = {"speaker": 126, "speed": 1.3, "host": "http://127.0.0.1:50021"}
     try:
         saved = json.loads(CONFIG.read_text(encoding="utf-8"))
+        saved["speaker"] = saved.get("ytSpeaker")
         values.update({k: saved[k] for k in values if saved.get(k) is not None})
     except (OSError, ValueError):
         pass
@@ -524,12 +541,239 @@ def run(argv):
     return 0
 
 
+# ---- iPhoneとの受け渡し ----
+#
+# iPhoneはinbox.txtにURLを書き足すだけ、Macは読むだけにする。両方が書き換えると同期が衝突するため。
+# どこまで処理したかは、Mac側の記録に「そのURLが何回書かれていたか」で残す。
+
+ICLOUD = HOME / "Library/Mobile Documents/com~apple~CloudDocs"
+AGENT = "com.claude-voicevox.vv-yt"
+INTERVAL = 60
+MAX_TRIES = 3
+RETRY_WAIT = 600
+
+
+def shared_folder():
+    return Path(os.environ.get("VV_IPHONE_DIR") or ICLOUD / "vv-yt")
+
+
+def agent_file():
+    return Path(os.environ.get("VV_AGENT_DIR") or HOME / "Library/LaunchAgents") / (AGENT + ".plist")
+
+
+def video_urls(text):
+    """文章からYouTubeの動画だけを取り出し、共有元による違いをそろえる。"""
+    found = []
+    for raw in re.findall(r"https?://[^\s<>\"']+", text):
+        url = urllib.parse.urlsplit(raw)
+        host = (url.hostname or "").lower()
+        parts = [p for p in url.path.split("/") if p]
+        video = None
+        if host == "youtu.be" and parts:
+            video = parts[0]
+        elif host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+            if parts[:1] == ["watch"]:
+                video = urllib.parse.parse_qs(url.query).get("v", [None])[0]
+            elif len(parts) > 1 and parts[0] in ("shorts", "live"):
+                video = parts[1]
+        if video and re.fullmatch(r"[\w-]{6,20}", video, re.ASCII):
+            found.append("https://www.youtube.com/watch?v=" + video)
+    return found
+
+
+def save_json(path, value):
+    part = path.with_suffix(".part")
+    part.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
+    part.replace(path)
+
+
+def load_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def wake_engine(engine):
+    try:
+        return engine.check()
+    except EngineDown:
+        if not shutil.which("open"):
+            raise
+    log("VOICEVOXを起動しています…")
+    subprocess.run(["open", "-gja", "VOICEVOX"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(30):
+        time.sleep(2)
+        try:
+            return engine.check()
+        except EngineDown:
+            pass
+    raise EngineDown("VOICEVOXを起動できませんでした。アプリを開くと続きから処理します")
+
+
+def make_audio(url, folder):
+    base = settings()
+    title, caption, slot = fetch(url, False)
+    sentences = load_script(caption)
+    if not sentences:
+        raise Unsupported("字幕から読み上げる文を取り出せませんでした")
+    chunks = slot / "chunks"
+    chunks.mkdir(exist_ok=True)
+    engine = Voicevox(base["host"], int(base["speaker"]), float(base["speed"]), chunks)
+    wake_engine(engine)
+    log("%s (%d文) を合成しています…" % (title, len(sentences)))
+    made = []
+    for s in sentences:
+        try:
+            made.append(engine.synthesize(s))
+        except urllib.error.HTTPError:
+            log("  合成できず、飛ばします: %s" % s[:30])
+        except OSError as e:
+            raise EngineDown("合成の途中でVOICEVOXが応答しなくなりました: %s" % e)
+    if not made:
+        raise UserError("1文も合成できませんでした")
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title).strip(" .")[:60] or "動画"
+    out = folder / ("%s %s.m4a" % (time.strftime("%Y-%m-%d"), name))
+    export(made, out)
+    shutil.rmtree(chunks, ignore_errors=True)  # 書き出した後は不要で、1本で数十MBになる
+    return out
+
+
+def process_inbox():
+    folder = shared_folder()
+    try:
+        text = (folder / "inbox.txt").read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        raise UserError("%s がありません。'vv iphone on' を実行してください" % (folder / "inbox.txt"))
+    except PermissionError:
+        raise UserError("iCloud Driveを読む許可がありません。システム設定の「プライバシーとセキュリティ」→"
+                        "「フルディスクアクセス」で %s を許可してください" % sys.executable)
+    counts = {}
+    for url in video_urls(text):
+        counts[url] = counts.get(url, 0) + 1
+    STATE.mkdir(parents=True, exist_ok=True)
+    book = STATE / "iphone.json"
+    records = load_json(book)
+    # inbox.txtを空にした後でも、同じURLをもう一度送れるようにする
+    for url, record in records.items():
+        record["count"] = min(record["count"], counts.get(url, 0))
+    failures = 0
+    for url, count in counts.items():
+        record = records.setdefault(url, {"count": 0, "tries": 0, "next": 0})
+        if record["count"] >= count or record["next"] > time.time():
+            continue
+        note = folder / ("失敗 %s.txt" % url.split("=")[1])
+        log("処理: %s" % url)
+        try:
+            out = make_audio(url, folder)
+        except EngineDown:
+            save_json(book, records)
+            raise
+        except UserError as e:
+            failures += 1
+            log("Error: %s" % e)
+            record["tries"] += 1
+            record["next"] = time.time() + RETRY_WAIT * record["tries"]
+            if isinstance(e, Unsupported) or record["tries"] >= MAX_TRIES:
+                note.write_text("%s\n\n%s\n" % (url, e), encoding="utf-8")
+                record.update(count=count, tries=0, next=0, result="失敗")
+        else:
+            log("完成: %s" % out)
+            note.unlink(missing_ok=True)
+            record.update(count=count, tries=0, next=0, result=out.name)
+        save_json(book, records)
+    save_json(book, records)
+    return 1 if failures else 0
+
+
+def run_inbox():
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / "iphone.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log("すでに処理中です")
+            return 0
+        if shutil.which("caffeinate"):  # 合成中のスリープを防ぐ
+            subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        return process_inbox()
+
+
+def launchctl(*args):
+    return subprocess.run(["launchctl", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def iphone_on():
+    for command in ("launchctl", "afconvert"):
+        if not shutil.which(command):
+            raise UserError("%s が見つかりません。この機能はmacOS専用です" % command)
+    if not shutil.which("yt-dlp"):
+        raise UserError("yt-dlp が必要です。'brew install yt-dlp deno' で導入してください")
+    folder = shared_folder()
+    if folder.parent == ICLOUD and not ICLOUD.is_dir():
+        raise UserError("iCloud Driveが見つかりません。システム設定で有効にしてください")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "inbox.txt").touch()
+    STATE.mkdir(parents=True, exist_ok=True)
+    # launchdは利用者のシェル設定を読まないため、今の環境を書き込んでおく
+    env = {k: v for k, v in os.environ.items() if k == "PATH" or k.startswith("VV_")}
+    plist = agent_file()
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    with open(plist, "wb") as f:
+        plistlib.dump({
+            "Label": AGENT,
+            "ProgramArguments": [sys.executable, os.path.abspath(__file__), "iphone", "run"],
+            "EnvironmentVariables": env,
+            "StartInterval": INTERVAL,
+            "RunAtLoad": True,
+            "StandardOutPath": str(STATE / "iphone.log"),
+            "StandardErrorPath": str(STATE / "iphone.log"),
+        }, f)
+    domain = "gui/%d" % os.getuid()
+    launchctl("bootout", "%s/%s" % (domain, AGENT))
+    done = launchctl("bootstrap", domain, str(plist))
+    if done.returncode != 0:
+        raise UserError("常駐処理を登録できませんでした: %s" % done.stderr.strip())
+    print("ONにしました。%d秒ごとに確認します\n  受け渡し: %s\n  記録: %s" % (INTERVAL, folder, STATE / "iphone.log"))
+    return 0
+
+
+def iphone_off():
+    launchctl("bootout", "gui/%d/%s" % (os.getuid(), AGENT))
+    agent_file().unlink(missing_ok=True)
+    print("OFFにしました。音声とinbox.txtは残しています: %s" % shared_folder())
+    return 0
+
+
+def iphone_status():
+    print("自動処理: %s" % ("ON" if agent_file().exists() else "OFF"))
+    print("受け渡し: %s" % shared_folder())
+    for url, record in list(load_json(STATE / "iphone.json").items())[-5:]:
+        print("  %s  %s" % (url, record.get("result", "処理待ち")))
+    try:
+        lines = (STATE / "iphone.log").read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    if lines:
+        print("最近の記録:\n  " + "\n  ".join(lines[-5:]))
+    return 0
+
+
+def iphone(argv):
+    actions = {"on": iphone_on, "off": iphone_off, "status": iphone_status, "run": run_inbox}
+    if len(argv) != 1 or argv[0] not in actions:
+        raise UserError("使い方: vv iphone on|off|status|run")
+    return actions[argv[0]]()
+
+
 def main():
     # vv cancel はSIGTERMを送る。Ctrl-Cと同じ後始末を通す
     def stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     try:
+        if sys.argv[1:2] == ["iphone"]:
+            return iphone(sys.argv[2:])
         return run(sys.argv[1:])
     except UserError as e:
         log("Error: %s" % e)

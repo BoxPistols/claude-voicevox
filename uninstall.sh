@@ -33,6 +33,11 @@ if [ -f "$SETTINGS" ] && command -v jq >/dev/null 2>&1; then
   say "settings.json から削除 (元の設定は $SETTINGS.bak)"
 fi
 
+if [ -f "${VV_AGENT_DIR:-$HOME/Library/LaunchAgents}/com.claude-voicevox.vv-yt.plist" ] && [ -x "$BIN_DIR/vv-yt" ]; then
+  echo "==> iPhone連携の解除"
+  "$BIN_DIR/vv-yt" iphone off || say "警告 常駐処理を解除できませんでした"
+fi
+
 echo "==> ファイルの削除"
 for f in "$BIN_DIR/vv" "$BIN_DIR/vv-yt" "$HOOK_DIR/voicevoice-hook.sh"; do
   if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$f"; say "削除 $f"; fi

@@ -89,6 +89,8 @@ vv -l                                # 話者一覧
 | `vv cancel --tag ID` | 指定したセッションの読み上げだけを止める |
 | `vv queue` | 順番待ちの一覧を出す |
 | `vv yt URL` | YouTube動画の字幕を読み直す（[docs/youtube.md](docs/youtube.md)） |
+| `vv iphone on` / `off` / `status` | iPhoneから送ったURLを音声にして返す（[docs/youtube.md](docs/youtube.md#iphoneで聴く)） |
+| `vv config ytSpeaker ID` | `vv yt`で使う話者を変える（既定は126の里石ユカ） |
 | `vv config show` | 今の設定を出す |
 | `vv config speaker ID` | 話者を固定する |
 | `vv config speed 値` | 話速を固定する（0.5〜2.0、1.0が標準） |

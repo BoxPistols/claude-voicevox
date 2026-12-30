@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,14 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(pick({"automatic_captions": {"ja": [], "ja-orig": []}})[:2], ("ja-orig", True))
         self.assertIn("自動翻訳", pick({"language": "en", "automatic_captions": {"ja": []}})[2])
         self.assertIsNone(pick({"subtitles": {"live_chat": [], "en": []}}))
+
+
+    def test_video_urls_from_shared_text(self):
+        same = "https://www.youtube.com/watch?v=abcdefghijk"
+        text = ("題名 https://youtu.be/abcdefghijk?si=x\nhttps://m.youtube.com/watch?app=m&v=abcdefghijk&list=PL1\n"
+                "https://youtube.com/shorts/abcdefghijk\nhttps://example.com/watch?v=abcdefghijk\n"
+                "https://www.youtube.com/@channel https://youtube.com.evil.test/watch?v=abcdefghijk")
+        self.assertEqual(vv_yt.video_urls(text), [same] * 3)
 
 
 class Engine(BaseHTTPRequestHandler):
@@ -179,6 +188,75 @@ esac''')
             done = self.vv("yt", url)
             self.assertEqual(done.stdout, "1\t字幕です\n", done.stderr)
         self.assertEqual((self.dir / "played.yt").read_text().count("x"), 2)
+
+    def test_voice_is_separate_from_vv(self):
+        config = self.dir / "config.json"
+        config.write_text('{"speaker": 3}')
+        show = 'import runpy,sys; m=runpy.run_path(sys.argv[1]); print(m["settings"]()["speaker"])'
+        ask = lambda: subprocess.run([sys.executable, "-c", show, str(ROOT / "bin/vv-yt")], env=self.env,
+                                     stdout=subprocess.PIPE, text=True).stdout.strip()
+        self.env.pop("VV_SPEAKER", None)
+        self.assertEqual(ask(), "126")
+        self.vv("config", "ytSpeaker", 30)
+        self.assertEqual(ask(), "30")
+
+    def iphone(self, info='{"title":"題/名","subtitles":{"ja":[]}}'):
+        self.tool("yt-dlp", r"""case "$*" in
+  *--load-info-json*)
+    while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
+    printf '1\n00:00:00,000 --> 00:00:01,000\n字幕です\n' > "${out/\%%(ext)s/ja.srt}" ;;
+  *) echo '%s' ;;
+esac""" % info)
+        self.tool("afconvert", 'cp "${@: -2:1}" "${@: -1}"')
+        self.tool("launchctl", 'echo "$*" >> "$PLAYED.launchctl"')
+        self.env.update(VV_IPHONE_DIR=str(self.dir / "icloud"), VV_AGENT_DIR=str(self.dir / "agents"))
+        on = self.vv("iphone", "on")
+        self.assertEqual(on.returncode, 0, on.stderr)
+        return self.dir / "icloud"
+
+    def send(self, folder, text):
+        with open(folder / "inbox.txt", "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+        return self.vv("iphone", "run")
+
+    def test_iphone_makes_each_request_once(self):
+        folder = self.iphone()
+        url = "https://youtu.be/abcdefghijk?si=1"
+        done = self.send(folder, url)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([p.name[11:] for p in folder.glob("*.m4a")], ["題 名.m4a"])
+        self.assertEqual((folder / "inbox.txt").read_text(), url + "\n")
+        self.vv("iphone", "run")
+        self.assertEqual(Engine.count, 1)
+        self.send(folder, url)  # もう一度送れば作り直す
+        self.assertEqual(Engine.count, 2)
+        self.assertIn("題 名.m4a", self.vv("iphone", "status").stdout)
+
+    def test_iphone_reports_unsupported_video(self):
+        folder = self.iphone('{"title":"x","subtitles":{"en":[]}}')
+        self.assertEqual(self.send(folder, "https://youtu.be/abcdefghijk").returncode, 1)
+        self.assertIn("日本語の字幕がありません", (folder / "失敗 abcdefghijk.txt").read_text(encoding="utf-8"))
+        self.assertEqual(self.vv("iphone", "run").stderr, "")
+
+    def test_iphone_waits_for_voicevox(self):
+        folder = self.iphone()
+        good, self.env["VV_HOST"] = self.env["VV_HOST"], "http://127.0.0.1:9"
+        self.assertEqual(self.send(folder, "https://youtu.be/abcdefghijk").returncode, 1)
+        self.assertEqual(list(folder.glob("失敗*")), [])
+        self.env["VV_HOST"] = good
+        self.assertEqual(self.vv("iphone", "run").returncode, 0)
+        self.assertEqual(len(list(folder.glob("*.m4a"))), 1)
+
+    def test_iphone_agent_is_registered_and_removed(self):
+        self.iphone()
+        path = self.dir / "agents/com.claude-voicevox.vv-yt.plist"
+        plist = plistlib.loads(path.read_bytes())
+        self.assertEqual(plist["ProgramArguments"][1:], [str(ROOT / "bin/vv-yt"), "iphone", "run"])
+        self.assertIn(str(self.bin), plist["EnvironmentVariables"]["PATH"])
+        self.vv("iphone", "off")
+        self.assertFalse(path.exists())
+        calls = (self.dir / "played.launchctl").read_text()
+        self.assertIn("bootstrap gui/", calls)
 
     def test_errors_are_explained(self):
         self.assertIn("ファイルでもありません", self.vv("yt", "nothing").stderr)
