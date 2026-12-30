@@ -31,6 +31,10 @@ class ScriptTest(unittest.TestCase):
         cues = [(0, 1, "これは一文目。次は"), (1, 2, "二文目です"), (2, 3, "三文目"), (5, 6, "四文目")]
         self.assertEqual(vv_yt.to_sentences(cues), ["これは一文目。", "次は二文目です", "三文目", "四文目"])
 
+    def test_splits_after_yone(self):
+        cues = [(0, 1, "変わったんですよね"), (1, 2, "これまでは違いました")]
+        self.assertEqual(vv_yt.to_sentences(cues), ["変わったんですよね", "これまでは違いました"])
+
     def test_keeps_names_with_periods(self):
         self.assertEqual(vv_yt.to_sentences([(0, 1, "Next.jsの16.2が出ました。")]), ["Next.jsの16.2が出ました。"])
 
