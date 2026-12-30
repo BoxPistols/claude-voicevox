@@ -169,6 +169,10 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(list((self.dir / "state/queue").iterdir()), [])
         self.assertFalse((self.dir / "state/speak.lock").exists())
 
+    def test_ignores_pasted_comment(self):
+        done = self.vv("yt", self.text, "--script", "#", "台本だけを表示")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_starts_from_the_middle(self):
         self.assertEqual(self.vv("yt", self.text, "--from", 3).stdout, "3\t三つ目です\n")
         self.assertEqual(self.vv("yt", self.text, "--from", 4).returncode, 1)

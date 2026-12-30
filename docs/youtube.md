@@ -6,9 +6,11 @@
 ## 準備
 
 ```bash
-brew install yt-dlp deno   # denoはyt-dlpがYouTubeを扱うために使う
-./install.sh               # vv-ytを配置する
+brew install yt-dlp deno
+./install.sh
 ```
+
+`deno`は、`yt-dlp`がYouTubeを扱うために使います。
 
 ## 使い方
 
@@ -31,9 +33,14 @@ URLは引用符で囲みます。zshでは`?`がファイル名の検索に使�
 DeepLのAPIキーを登録すると、日本語字幕の無い動画を訳してから読みます。使い方は日本語の動画と同じです。
 
 ```bash
-security add-generic-password -a "$USER" -s vv-deepl -w   # キーの入力を求められるので貼り付ける
-vv yt "https://www.youtube.com/watch?v=..." --script      # 訳文を確かめる
-vv yt "https://www.youtube.com/watch?v=..."               # 聴く
+security add-generic-password -a "$USER" -s vv-deepl -w
+```
+
+キーの入力を求められるので貼り付けます。登録し直すときは、末尾を`-U -w`にします。
+
+```bash
+vv yt "https://www.youtube.com/watch?v=..." --script
+vv yt "https://www.youtube.com/watch?v=..."
 ```
 
 - キーはMacのキーチェーンに保存する。環境変数`DEEPL_AUTH_KEY`でも渡せるが、`vv iphone`では使えない
@@ -50,10 +57,11 @@ iPhoneの共有メニューからURLを送ると、Macが音声を作り、iClou
 ### Macの準備 (1回だけ)
 
 ```bash
-vv iphone on       # 受け渡しフォルダを作り、60秒ごとの確認を始める
-vv iphone status   # 状態と最近の記録
-vv iphone off      # やめる。作った音声は残る
+vv iphone on
 ```
+
+受け渡しフォルダを作り、60秒ごとの確認を始めます。
+`vv iphone status`で状態と最近の記録を表示し、`vv iphone off`でやめます。作った音声は残ります。
 
 iCloud Driveへのアクセスを求められたら許可します。
 記録に「許可がありません」と出る場合は、表示されたプログラムをフルディスクアクセスに加えます。

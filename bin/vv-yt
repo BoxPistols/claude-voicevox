@@ -552,6 +552,9 @@ def settings():
 
 
 def parse_args(argv):
+    # zshは既定で行末のコメントを引数として渡すため、説明ごと貼り付けても動くようにする
+    if "#" in argv:
+        argv = argv[:argv.index("#")]
     base = settings()
     p = argparse.ArgumentParser(
         prog="vv yt", description="YouTube動画の字幕を、VOICEVOXの声で読み直す")
