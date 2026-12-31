@@ -34,13 +34,15 @@ is "engines の表示" "$(bin/vv engines | tail -1)" "使われる方: VOICEVOX 
 
 L=$(printf 'あ%.0s' $(seq 60))   # 偽の VOICEVOX は1文字0.1秒
 conf $UP ',"maxSeconds":2'
-bin/vv --short --speed 1 "一つ目の文です。二つ目の文です。三つ目の文です。"; is "上限に収まる文までを読む" "$(last)" "voicevox 3 1 一つ目の文です。二つ目の文です。"
+bin/vv --short --speed 1 "一つ目の文です。二つ目の文です。三つ目の文です。"; is "目安に近い文までを読む" "$(last)" "voicevox 3 1 一つ目の文です。二つ目の文です。"
+bin/vv --short --speed 1 "はい。二つ目の文は少しだけ長くて目安を超えます。"; is "短すぎれば少し超えても次の文まで読む" "$(last)" "voicevox 3 1 はい。二つ目の文は少しだけ長くて目安を超えます。"
+bin/vv --short --speed 1 "はい。次の文は、$L"; is "次の文が長ければ読点まで読み足す" "$(last)" "voicevox 3 1 はい。次の文は"
 bin/vv --short --speed 1 "短い、$L"; is "1文目が長ければ読点で切る" "$(last)" "voicevox 3 1 短い"
 bin/vv --short --speed 1 "$L"; is "読点も無ければ文字数で切る" "$(last)" "voicevox 3 1 ${L:0:20}"
 bin/vv --speed 1 "$L"; is "--short が無ければ全部読む" "$(last)" "voicevox 3 1 $L"
 bin/vv --short --speed 1 -e aivis "$L"; is "長さを返さないエンジンは拍の数で見積もる" "$(last)" "aivis 888753760 1 ${L:0:16}"
 bin/vv sec 15s >/dev/null; is "秒数を変える" "$(bin/vv sec)" "15"
-bin/vv sec 0 >/dev/null; bin/vv --short --speed 1 "$L"; is "0 なら上限なし" "$(last)" "voicevox 3 1 $L"
+bin/vv sec 0 >/dev/null; bin/vv --short --speed 1 "$L"; is "0 なら制限なし" "$(last)" "voicevox 3 1 $L"
 conf $UP; is "既定は8秒" "$(bin/vv sec)" "8"
 
 : > "$T/played"

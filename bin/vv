@@ -21,7 +21,7 @@ SPEAKER=126
 SPEED=1.3
 HOST="http://127.0.0.1:50021"
 WAIT_TIMEOUT=180
-MAX_SECONDS=8                              # --short で読む長さの上限。0 なら上限なし
+MAX_SECONDS=8                              # --short で読む長さの目安。0 なら制限なし
 ENGINE="auto"                              # auto | voicevox | aivis
 AIVIS_HOST="http://127.0.0.1:10101"
 AIVIS_SPEAKER=""                           # 空なら、最初に見つかった話者
@@ -71,14 +71,14 @@ vv - VOICEVOX / AivisSpeech 読み上げ (話速制御 + 読み上げ順の直�
   -o, --out FILE      再生せず WAV を保存
       --tag NAME      セッション識別子。同じ tag の再生は新しいもので置き換わる
       --no-queue      順番待ちせず即座に再生する
-      --short         vv sec の秒数に収まる文までを読む
+      --short         vv sec の秒数を目安に、切りのよい所までを読む
   -l, --list          話者一覧
   -h, --help          このヘルプ
 
 サブコマンド:
   vv config show                 現在の設定を表示
   vv config speaker|speed|host|waitTimeout <値>
-  vv sec [秒]                    自動読み上げの長さの上限。0 で上限なし。省くと今の値
+  vv sec [秒]                    自動読み上げの長さの目安。0 で制限なし。省くと今の値
   vv config ytSpeaker <値>       vv yt で使う話者
   vv config engine auto|voicevox|aivis
   vv config aivisSpeaker|aivisHost <値>
@@ -272,7 +272,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # ---- 長さの調整 ----
-# 文の途中で切れないよう、上限に収まる文までを残す。1文目が長すぎるときだけ読点、それも無ければ文字数で切る
+# 目安の75〜125%に収まるよう、文の終わりか読点までを残す。どちらも無い長い文だけ文字数で切る
 fit_text() {
   python3 -c '
 import json, re, sys, urllib.parse, urllib.request
@@ -289,20 +289,26 @@ def seconds(part):
     edges = query.get("prePhonemeLength", 0) + query.get("postPhonemeLength", 0)
     return (total or len(moras) * 0.12) + edges  # AivisSpeech は長さを返さないので、拍の数から見積もる
 
-def fit(parts):
-    kept = ""
-    for part in parts:
-        # 文の間の無音も含めるため、1文ずつではなくつなげた長さを測る
-        if re.search(r"\w", part) and seconds(kept + part) > limit:
-            break
-        kept += part
-    return kept if re.search(r"\w", kept) else ""
+spoken = lambda t: re.search(r"\w", t)
 
-first = lambda: next((l for l in re.findall(r"[^。！？!?\n]+", text) if re.search(r"\w", l)), text)
-out = fit(re.findall(r"[^。！？!?\n]*[。！？!?\n]+|[^。！？!?\n]+$", text)) or fit(re.findall(r"[^、]*、|[^、]+$", first()))
-if not out:
-    out = first().lstrip("、 ")
-    out = out[:max(1, int(len(out) * limit / max(seconds(out), limit)))]
+def add(kept, parts):
+    """上限に収まる分だけ足し、入らなかった最初の部分も返す"""
+    for part in parts:
+        if spoken(part) and seconds(kept + part) > limit:
+            return kept, part
+        kept += part
+    return kept, ""
+
+out, rest = add("", re.findall(r"[^。！？!?\n]*[。！？!?\n]+|[^。！？!?\n]+$", text))
+if rest and (not spoken(out) or seconds(out) < limit * 0.75):
+    # 短く終わりすぎるので読み足す。少し超えるだけなら文の終わりまで、長い文なら読点まで
+    if seconds(out + rest) <= limit * 1.25:
+        out += rest
+    else:
+        out, _ = add(out, re.findall(r"[^、]*、|[^、]+$", rest))
+if not spoken(out):
+    out = rest.lstrip("、 ")
+    out = out[:max(1, int(len(out) * limit / seconds(out)))]
 print(out.rstrip("、 \n"))
 ' "$HOST" "$SPEAKER" "$MAX_SECONDS" "$SPEED" "$1"
 }
