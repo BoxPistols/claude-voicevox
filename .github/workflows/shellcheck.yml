@@ -15,3 +15,9 @@ jobs:
         with:
           severity: error
           scandir: "."
+
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./test/run.sh

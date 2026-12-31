@@ -1,5 +1,5 @@
 #!/bin/bash
-# voicevoice hook - Claude Code の最終応答を VOICEVOX で読み上げる
+# voicevoice hook - Claude Code の最終応答を VOICEVOX / AivisSpeech で読み上げる
 #
 # Stop / SubagentStop フックから呼ばれる。OFF 時はファイル1個見て即終了。
 # 同一セッションの新しい応答は古い読み上げを打ち切り、
@@ -26,7 +26,10 @@ PAYLOAD=$(cat)
 TRANSCRIPT=$(printf '%s' "$PAYLOAD" | "$JQ" -r '.transcript_path // empty' 2>/dev/null)
 SESSION=$(printf '%s' "$PAYLOAD" | "$JQ" -r '.session_id // "default"' 2>/dev/null)
 
-if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
+# 新しい Claude Code は応答の本文を直接渡す。無い版では transcript から取り出す
+TEXT=$(printf '%s' "$PAYLOAD" | "$JQ" -r '.last_assistant_message // empty | strings' 2>/dev/null)
+
+if [ -z "$TEXT" ] && [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
   # transcript (JSONL) から最後の assistant テキストを取り出す
   TEXT=$("$JQ" -rs '
     [ .[]
@@ -36,7 +39,7 @@ if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
       | select(length > 0)
     ] | last // empty
   ' "$TRANSCRIPT" 2>/dev/null)
-else
+elif [ -z "$TEXT" ]; then
   TEXT=$(printf '%s' "$PAYLOAD" | "$JQ" -r '.messages[-1].content // empty' 2>/dev/null)
 fi
 
@@ -73,6 +76,6 @@ fi
 # 同じセッションの古い読み上げは打ち切る (他セッションには触れない)
 "$VV" cancel --tag "$SESSION" >/dev/null 2>&1
 
-"$VV" --tag "$SESSION" "$TEXT" >/dev/null 2>&1 &
+"$VV" --short --tag "$SESSION" "$TEXT" >/dev/null 2>&1 &
 
 exit 0

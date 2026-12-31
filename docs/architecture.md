@@ -31,6 +31,15 @@ URL=$(curl -s -o /dev/null -w '%{url_effective}' -G \
 curl -s -X POST "$URL" -o query.json
 ```
 
+## エンジンの切り替え
+
+AivisSpeech のエンジンは VOICEVOX ENGINE を土台にしていて、`/version` `/speakers` `/audio_query` `/synthesis` を同じ形で呼べます。
+違うのは接続先のポートと話者IDです。そのため `vv` は、最初に接続先と話者IDだけを決め、あとは同じ処理を通します。
+
+- 話者IDはエンジンごとに別なので、設定も `speaker` と `aivisSpeaker` に分けています
+- `-s` で話者を指定した回は、別のエンジンへ切り替えません。同じ番号が別の声を指すか、存在しないためです
+- AivisSpeech の話者を決めていなければ、歌唱用を除いた最初のスタイルを使います
+
 ## 読み上げキュー
 
 ターミナルを複数開いて Claude Code を並行して走らせると、
@@ -95,12 +104,14 @@ Claude Code の `Stop` フックは標準入力で JSON を受け取ります。
   "transcript_path": "/Users/…/.claude/projects/<project>/<session>.jsonl",
   "cwd": "...",
   "hook_event_name": "Stop",
-  "stop_hook_active": false
+  "stop_hook_active": false,
+  "last_assistant_message": "..."
 }
 ```
 
-**応答本文は入っていません。** `transcript_path` の JSONL を自分で読みます。
-1 行が 1 イベントで、`type == "assistant"` の
+新しい版の Claude Code は、最終応答の本文を `last_assistant_message` に入れて渡します。あればそれを使います。
+
+無い版では、`transcript_path` の JSONL から取り出します。1 行が 1 イベントで、`type == "assistant"` の
 `message.content[]` から `type == "text"` を拾って連結し、その最後のものが最終応答です。
 
 `content` が `tool_use` や `thinking` だけの行もあるため、
@@ -122,6 +133,6 @@ Claude Code の `Stop` フックは標準入力で JSON を受け取ります。
 
 ## 拡張点
 
-長い応答は既定で 500 文字で打ち切ります。
+長い応答は、既定で8秒に収まる文までを読みます。長さは`audio_query`が返す音の長さから求めます。
 `VV_SUMMARIZER` に「標準入力を受けて標準出力に返す」コマンドを設定すると、
 打ち切りの代わりに要約を挟めます。失敗時は何も出力させず、元のテキストに戻します。
