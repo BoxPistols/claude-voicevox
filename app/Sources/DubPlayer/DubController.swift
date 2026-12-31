@@ -233,7 +233,7 @@ import Foundation
         previous?.cancel()
         self.session = nil
         clear()
-        status = isOn ? .waiting : .off
+        show(isOn ? .waiting : .off)
         watcher = Task {
             // 前の処理が終わってから始める。順が前後すると、元の音と声が重なる
             await session?.stop()
@@ -247,11 +247,14 @@ import Foundation
         }
     }
 
+    // 動画を開いていない間も繰り返し呼ばれる。同じ値でも書き換えると、画面をそのたびに描き直すので、変わったときだけにする
+    private func show(_ new: Status) { if status != new { status = new } }
+
     private func clear() {
-        script = []
-        current = nil
-        source = nil
-        title = ""
+        if !script.isEmpty { script = [] }
+        if current != nil { current = nil }
+        if source != nil { source = nil }
+        if !title.isEmpty { title = "" }
     }
 
     private func look() async {
@@ -262,7 +265,7 @@ import Foundation
             clear()
             guard let state, state.videoID != nil else {
                 waitingSince = nil
-                status = .waiting
+                show(.waiting)
                 return
             }
             if state.isAdvert { return await waitForAdvert() }
@@ -271,10 +274,10 @@ import Foundation
             if Date().timeIntervalSince(since) < DubController.patience {
                 // 準備の間に元の音が漏れないよう、先に消しておく
                 await stage.takeOver()
-                status = .loading
+                show(.loading)
             } else {
                 await stage.release()
-                status = .failed(Problem("再生できない動画のようです。ページの案内を見てください"))
+                show(.failed(Problem("再生できない動画のようです。ページの案内を見てください")))
             }
             return
         }
@@ -291,12 +294,12 @@ import Foundation
     private func waitForAdvert() async {
         waitingSince = nil
         await stage.release()
-        status = .running(.advert)
+        show(.running(.advert))
     }
 
     private func dub(_ video: Video, from beginning: VideoState) async {
         title = video.title
-        status = .loading
+        show(.loading)
         await stage.takeOver()
         do {
             if !video.isPlayable { throw Problem("再生できない動画です。ページの案内を見てください", .retry) }
@@ -315,8 +318,8 @@ import Foundation
             session.onChange = { [weak self, weak session] in
                 guard let self, let session, session === self.session else { return }
                 if self.script != session.passages { self.script = session.passages }
-                self.current = session.current
-                self.status = .running(session.phase)
+                if self.current != session.current { self.current = session.current }
+                self.show(.running(session.phase))
             }
             self.session = session
             script = passages
@@ -325,13 +328,13 @@ import Foundation
             if case .failed(let problem) = session.phase { throw problem }
             self.session = nil // 別の動画へ移った
             clear()
-            status = .loading
+            show(.loading)
         } catch {
             guard !Task.isCancelled else { return }
             session = nil
             givenUp = video.id
             await stage.release()
-            status = .failed(error as? Problem ?? Problem(error.localizedDescription, .retry))
+            show(.failed(error as? Problem ?? Problem(error.localizedDescription, .retry)))
         }
     }
 
@@ -344,7 +347,7 @@ import Foundation
         }
         let problem = engine.notRunning
         guard opened.insert(kind).inserted, openEngine(kind) else { throw problem }
-        status = .startingEngine(kind)
+        show(.startingEngine(kind))
         await stage.setPlaying(false)
         for _ in 0..<60 {
             try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -352,7 +355,7 @@ import Foundation
             await loadVoices()
             await engine.warmUp(voice)
             await stage.setPlaying(true)
-            status = .loading
+            show(.loading)
             return
         }
         throw problem
