@@ -4,6 +4,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 for v in ${!VV_@}; do unset "$v"; done   # 使う人の環境変数に結果を左右されないようにする
+[ "$(uname)" = Darwin ] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8   # 長さをバイトではなく文字で数える
 T=$(mktemp -d); export HOME="$T/home"; mkdir -p "$HOME" "$T/bin"
 printf '#!/bin/sh\necho "$1" >> "%s/played"\n' "$T" > "$T/bin/afplay"; chmod +x "$T/bin/afplay"
 export PATH="$T/bin:$PATH" LOG="$T/log"; : > "$LOG"; : > "$T/played"
