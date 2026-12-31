@@ -103,7 +103,7 @@ import Foundation
         defaults.set(try? JSONEncoder().encode(value), forKey: key)
     }
 
-    /// アプリを終える前に呼ぶ。YouTubeが消音のまま覚えないよう、元に戻しておく。
+    /// アプリを終える前に呼ぶ。YouTubeが小さい音量のまま覚えないよう、元に戻しておく。
     public func finish() async {
         watcher?.cancel()
         output.stop()

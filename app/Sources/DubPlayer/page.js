@@ -186,7 +186,7 @@
     },
     release() {
       const element = video()
-      if (taken && element) unhush(element) // 前に消音で終わっていても、元の音声が必ず聞こえるようにする
+      if (taken && element) unhush(element)
       taken = null
     },
     setRate(value) {
