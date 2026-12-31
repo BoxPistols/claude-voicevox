@@ -16,17 +16,21 @@ export TEST_RUNNER_STANDIN=http://127.0.0.1:8765 TEST_RUNNER_SHOTS=$OUT
 # いちばん新しいiOSの、ふつうの大きさのiPhoneで動かす。先に消して、初めて入れたときと同じにする
 PHONE=$(xcrun simctl list devices available -j | python3 -c '
 import json, re, sys
-found = [([int(n) for n in re.findall(r"\d+", system.split("iOS-")[1])], bool(re.fullmatch(r"iPhone \d+", d["name"])), d["name"], d["udid"])
-         for system, devices in json.load(sys.stdin)["devices"].items() if "iOS-" in system for d in devices if d["name"].startswith("iPhone")]
-version, _, name, udid = max(found)
-print(name, "iOS", ".".join(map(str, version)), file=sys.stderr)
-print(udid)')
+def rank(name): return next((n for n, form in enumerate((r"iPhone \d+", r"iPhone \d+ Pro")) if re.fullmatch(form, name)), 2)
+systems = [([int(n) for n in re.findall(r"\d+", system.split("iOS-")[1])], [d for d in devices if d["name"].startswith("iPhone")])
+           for system, devices in json.load(sys.stdin)["devices"].items() if "iOS-" in system]
+version, phones = max((row for row in systems if row[1]), key=lambda row: row[0])
+phone = min(phones, key=lambda d: rank(d["name"]))
+print("iOS", ".".join(map(str, version)), "の", phone["name"], "（ほかに", ", ".join(d["name"] for d in phones if d != phone), "）", file=sys.stderr)
+print(phone["udid"])')
 xcrun simctl shutdown "$PHONE" 2>/dev/null || true
 xcrun simctl erase "$PHONE"
-xcrun simctl bootstatus "$PHONE" -b >/dev/null
+# 起動には1分以上かかるので、組み立てと同時に進める
+xcrun simctl bootstatus "$PHONE" -b >/dev/null &
+STARTING=$!
 
 run() {
-  echo "== $1"; shift
+  echo "== $1 $(date +%T)"; shift
   local result
   set +e
   xcodebuild "$@" -project Koekae.xcodeproj -scheme KoekaePhone -configuration Release -derivedDataPath .build/test \
@@ -37,6 +41,7 @@ run() {
   return "$result"
 }
 run "組み立て" build-for-testing
+wait "$STARTING"
 RESULT=0
 run "画面" test-without-building -only-testing:KoekaeUITests || RESULT=1
 run "部品" test-without-building -only-testing:KoekaePhoneTests || RESULT=1
