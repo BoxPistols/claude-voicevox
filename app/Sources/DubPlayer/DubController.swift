@@ -393,6 +393,7 @@ import Foundation
     private func statusChanged(from old: Status) {
         guard status != old else { return }
         journal.note("\(status)")
+        if status == .running(.speaking) { sampleProblem = nil } // 声は出ている
         var options: ProcessInfo.ActivityOptions?
         if isPlaying {
             options = [.userInitiated, .idleDisplaySleepDisabled]

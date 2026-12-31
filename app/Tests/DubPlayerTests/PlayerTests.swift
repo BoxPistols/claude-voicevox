@@ -266,6 +266,16 @@ import XCTest
         await wait { controller.sampleProblem == nil }
     }
 
+    func testSampleProblemGoesAwayWhenAVideoIsRead() async throws {
+        makeController(engine: URL(string: "http://127.0.0.1:9"))
+        controller.playSample()
+        await wait { controller.sampleProblem != nil }
+        controller.setAddress(server.address.absoluteString, of: .voicevox)
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        XCTAssertNil(controller.sampleProblem)
+    }
+
     func testAsksForAnotherVoiceWhenItIsMissing() async throws {
         let missing = Voice(engine: .voicevox, styleID: 999, speaker: "古い版に無い声", style: "ノーマル")
         defaults.set(try JSONEncoder().encode(missing), forKey: "voice")
