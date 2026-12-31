@@ -72,6 +72,7 @@ import UIKit
     }
 
     func paste(_ providers: [NSItemProvider]) {
+        NSLog("確認: 貼り付け %@", "\(providers.map(\.registeredTypeIdentifiers))") // 確認中だけ
         Task {
             if let video = await VideoLink.first(in: providers) { open(video) } else { copied = .notVideo }
         }

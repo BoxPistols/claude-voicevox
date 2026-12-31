@@ -67,7 +67,7 @@ final class VideoLinkTests: XCTestCase {
         XCTAssertNil(VideoLink(appLink: URL(string: "koekae:https://example.com/")!))
     }
 
-    #if canImport(UniformTypeIdentifiers)
+    #if canImport(Darwin)
     /// 共有されるものは、アプリによって違う
     func testFindsTheVideoInWhatIsShared() async {
         func found(_ item: NSItemProviderWriting) async -> String? { await VideoLink.first(in: [NSItemProvider(object: item)])?.id }

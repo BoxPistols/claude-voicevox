@@ -56,6 +56,7 @@ jobs:
             size=1000; [[ $f = timeline-* ]] && size=440
             sips -Z $size -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; rm "${f%.png}.jpg"
           done
+          cut -c1-400 app.log | head -1500 || true
           cut -c1-150 cpu.log || true
           grep -A400 "時間切れ\|が開かない\|error:" xcodebuild.log | head -4000 || true
           for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -6); do echo "CRASH $f"; head -c 5000 "$f"; echo; done

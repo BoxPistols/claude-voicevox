@@ -27,11 +27,6 @@ version, name, udid = max(phones, key=fitness)
 print("使えるiPhone:", ", ".join(f"{name} ({version[0]}.{version[1]})" for version, name, _ in sorted(phones)), file=sys.stderr)
 print("動かすもの:", name, "iOS", ".".join(map(str, version)), file=sys.stderr)
 print(udid)')
-xcrun simctl shutdown "$PHONE" 2>/dev/null || true
-xcrun simctl erase "$PHONE"
-# 起動には1分以上かかるので、組み立てと同時に進める
-xcrun simctl bootstatus "$PHONE" -b >/dev/null &
-STARTING=$!
 
 run() {
   echo "== $1 $(date +%T)"; shift
@@ -39,7 +34,7 @@ run() {
   set +e
   xcodebuild "$@" -project Koekae.xcodeproj -scheme KoekaePhone -configuration Release -derivedDataPath .build/test \
     -destination "id=$PHONE" ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES HOME_PAGE=http://127.0.0.1:8765/ 2>&1 |
-    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "error:|warning: .*\.swift|^Test Case .*(passed|failed|skipped)|^声づくり|待たない|Executed|\*\* |^ +t = "
+    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "error:|warning: .*\.swift|^Test Case .*(passed|failed|skipped)|^(声づくり|確認)|待たない|Executed|\*\* |^ +t = "
   result=${PIPESTATUS[0]}
   set -e
   return "$result"
@@ -50,7 +45,13 @@ for place in "" KoekaePhone.app/Frameworks/; do
   FRAMEWORK=.build/test/Build/Products/Release-iphonesimulator/${place}voicevox_onnxruntime.framework
   echo "== $FRAMEWORK"; { codesign -dv "$FRAMEWORK" 2>&1 | head -8; codesign --verify --strict "$FRAMEWORK" && echo "署名は合っている"; } || true
 done
-wait "$STARTING"
+# 初めての起動は、Macの処理を何分も使い切る。同時に進めると組み立てが何倍も遅くなるので、その後にする
+echo "== 起動 $(date +%T)"
+xcrun simctl shutdown "$PHONE" 2>/dev/null || true
+xcrun simctl erase "$PHONE"
+xcrun simctl bootstatus "$PHONE" -b >/dev/null
+# 確認中だけ
+xcrun simctl spawn "$PHONE" log stream --level debug --style compact --predicate 'eventMessage CONTAINS "確認:"' > "$OUT/app.log" 2>&1 &
 RESULT=0
 # 止まった試験は、途中で打ち切って次へ進む
 LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 480)
