@@ -4,7 +4,7 @@ name: app
 on:
   push: # 確認中だけ
     branches: [claude/bold-gauss-aibs1w]
-    paths: ["app/**", "!app/ios/**"]
+    paths: ["app/**", "!app/ios/**", ".github/workflows/app.yml"]
   pull_request:
     paths: ["app/**", "!app/ios/**", ".github/workflows/app.yml"]
   workflow_dispatch:
@@ -35,12 +35,6 @@ jobs:
         run: sudo xcode-select -s /Library/Developer/CommandLineTools && rm -rf app/.build && ./app/install.sh build
       - if: ${{ !cancelled() }}
         run: ./app/Tests/screenshots.sh screenshots
-      - run: ./app/Tests/install.sh
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: screenshots
       # 確認中だけ: 設定の画面も撮り、写真をログに出す
       - name: 確認用
         if: ${{ !cancelled() }}
@@ -54,4 +48,10 @@ jobs:
           screencapture -x screenshots/settings.png
           pkill -x Koekae || true
           cd screenshots
-          for f in *.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; done
+          for f in *.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; rm "${f%.png}.jpg"; done
+      - run: ./app/Tests/install.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
