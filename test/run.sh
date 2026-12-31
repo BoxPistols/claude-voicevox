@@ -31,6 +31,17 @@ bin/vv -e >/dev/null 2>&1 & P=$!; for _ in $(seq 30); do kill -0 $P 2>/dev/null 
 if kill $P 2>/dev/null; then R=終わらない; else wait $P; R=$?; fi; is "値の無い -e は断って終わる" "$R" "1"
 is "engines の表示" "$(bin/vv engines | tail -1)" "使われる方: VOICEVOX (設定: auto)"
 
+L=$(printf 'あ%.0s' $(seq 60))   # 偽の VOICEVOX は1文字0.1秒
+conf $UP ',"maxSeconds":2'
+bin/vv --short --speed 1 "一つ目の文です。二つ目の文です。三つ目の文です。"; is "上限に収まる文までを読む" "$(last)" "voicevox 3 1 一つ目の文です。二つ目の文です。"
+bin/vv --short --speed 1 "短い、$L"; is "1文目が長ければ読点で切る" "$(last)" "voicevox 3 1 短い"
+bin/vv --short --speed 1 "$L"; is "読点も無ければ文字数で切る" "$(last)" "voicevox 3 1 ${L:0:20}"
+bin/vv --speed 1 "$L"; is "--short が無ければ全部読む" "$(last)" "voicevox 3 1 $L"
+bin/vv --short --speed 1 -e aivis "$L"; is "長さを返さないエンジンは拍の数で見積もる" "$(last)" "aivis 888753760 1 ${L:0:16}"
+bin/vv sec 15s >/dev/null; is "秒数を変える" "$(bin/vv sec)" "15"
+bin/vv sec 0 >/dev/null; bin/vv --short --speed 1 "$L"; is "0 なら上限なし" "$(last)" "voicevox 3 1 $L"
+conf $UP; is "既定は8秒" "$(bin/vv sec)" "8"
+
 : > "$T/played"
 hook() { printf '%s' "$1" | VV_BIN="$PWD/bin/vv" bash hooks/voicevoice-hook.sh; for _ in $(seq 40); do [ -s "$T/played" ] && break; sleep 0.1; done; }
 hook '{"session_id":"s","last_assistant_message":"読まない"}'; is "OFF のあいだは読まない" "$(wc -c < "$T/played" | tr -d ' ')" "0"

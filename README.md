@@ -14,7 +14,7 @@ flowchart LR
     D --> E["Markdown 除去<br/>コード・表・URL"]
     E --> F{"長文?"}
     F -->|要約フィルタあり| G["VV_SUMMARIZER"]
-    F -->|なし| H["500 文字で打ち切り"]
+    F -->|なし| H["8 秒に収まる文まで"]
     G --> I["vv"]
     H --> I
     I --> J["VOICEVOX / AivisSpeech<br/>audio_query → speedScale → synthesis"]
@@ -104,6 +104,7 @@ vv engines                           # どちらが起動していて、どち�
 | `vv config speed 値` | 話速を固定する（0.5〜2.0、1.0が標準） |
 | `vv config host URL` | VOICEVOXの接続先を変える |
 | `vv config aivisHost URL` | AivisSpeechの接続先を変える |
+| `vv sec 秒` | 自動読み上げの長さの上限を変える。既定は8秒、`0`で上限なし |
 | `vv config waitTimeout 秒` | 順番待ちの上限を変える |
 
 ### オプション一覧
@@ -132,7 +133,8 @@ vv engines                           # どちらが起動していて、どち�
 | `VV_AIVIS_HOST` | `http://127.0.0.1:10101` | `vv` | AivisSpeechの接続先 |
 | `VV_SPEED` | 設定ファイルの値 | `vv` | 話速 |
 | `VV_HOST` | `http://127.0.0.1:50021` | `vv` | VOICEVOXの接続先 |
-| `VV_MAXLEN` | `500` | フック | 自動読み上げで読む最大文字数。超えた分は「以下省略」になる |
+| `VV_MAXLEN` | `500` | フック | 自動読み上げで読む最大文字数。`vv sec 0`のときに効き、超えた分は「以下省略」になる |
+| `VV_MAX_SECONDS` | `8` | `vv` | 自動読み上げの長さの上限（秒） |
 | `VV_SUMMARIZER` | なし | フック | 長い応答を要約するコマンド（[読み上げ文字数と要約](#読み上げ文字数と要約)） |
 | `VV_CONFIG` | `~/.config/voicevoice/config.json` | 両方 | 設定ファイルの場所 |
 | `VV_STATE` | `~/.local/state/voicevoice` | `vv` | 順番待ちと取り消しの記録の置き場 |
@@ -226,7 +228,7 @@ vv cancel --tag SESSION_ID # 特定セッションだけ取り消す
 
 ## 読み上げ文字数と要約
 
-既定では 500 文字で打ち切ります (`VV_MAXLEN` で変更可)。
+既定では8秒に収まる文までを読みます（`vv sec 15`のように変更できます）。文の途中では切りません。1文目だけで超えるときは、読点か文字数で切ります。`vv sec 0`なら秒数の上限をなくし、500文字で打ち切ります（`VV_MAXLEN`で変更可）。
 それを超える応答を要約してから読み上げたい場合は、フィルタコマンドを差し込めます。
 
 ```bash

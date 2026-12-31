@@ -22,7 +22,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         u = urlparse(self.path); q = parse_qs(u.query)
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
-        if u.path == '/audio_query': return self.send(json.dumps({'speedScale': 1, 'text': q['text'][0]}).encode())
+        if u.path == '/audio_query': return self.send(json.dumps({'speedScale': 1, 'text': q['text'][0], 'accent_phrases': [{'moras': [{'vowel_length': 0.1 if NAME == 'voicevox' else 0}] * len(q['text'][0])}]}).encode())
         d = json.loads(body)
         with open(LOG, 'a') as f: f.write(f"{NAME} {q['speaker'][0]} {d['speedScale']} {' '.join(d['text'].split())}\n")
         self.send(b'RIFF')
