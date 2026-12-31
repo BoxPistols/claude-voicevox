@@ -3,7 +3,7 @@ import XCTest
 
 /// 模擬の動画。テストが進めた分だけ時間が進む。
 @MainActor private final class Stage: VideoStage {
-    var time = 0.0, rate = 1.0, playing = true, isTaken = false, advert = false, stalled = false, stuck = false
+    var time = 0.0, rate = 1.0, playing = true, isTaken = false, advert = false, stalled = false, stuck = false, frozen = false
     var length = 1000.0, seeks = 0, appSeeks: [Double] = [], id = "v"
     var log: [String] = []
     /// 速さを変えるたびに、映像が止まる長さ (秒)
@@ -12,13 +12,13 @@ import XCTest
 
     func advance(_ dt: Double) {
         if playing, cueing > 0 { cueing -= dt; return }
-        if playing, !advert, !stalled, !stuck { time = min(length, time + rate * dt) }
+        if playing, !advert, !stalled, !stuck, !frozen { time = min(length, time + rate * dt) }
         if time >= length { playing = false }
     }
     func userSeeks(to t: Double) { time = t; seeks += 1 }
 
     func state() async -> VideoState? {
-        VideoState(videoID: id, time: time, isPaused: !playing, hasEnded: time >= length, isAdvert: advert, seeks: seeks)
+        VideoState(videoID: id, time: time, isPaused: !playing, hasEnded: time >= length, isAdvert: advert, seeks: seeks, isReady: !stalled)
     }
     func takeOver() async { isTaken = true; log.append("take") }
     func release() async { isTaken = false; rate = 1; log.append("release") }
@@ -32,7 +32,11 @@ import XCTest
         self.playing = playing
         if playing, time >= length { userSeeks(to: 0) } // YouTubeは、終わった動画を最初から再生する
     }
-    func seek(to time: Double) async { self.time = time; appSeeks.append(time) }
+    func seek(to time: Double) async {
+        self.time = time
+        appSeeks.append(time)
+        frozen = false
+    }
 }
 
 /// 模擬の声。データの中身は「長さ 文」。
@@ -276,6 +280,30 @@ final class DubSessionTests: XCTestCase {
         await play(4) { session.phase == .speaking }
         XCTAssertEqual(session.phase, .speaking)
         XCTAssertEqual(output.spoken, ["始めの文です"])
+        XCTAssertEqual(stage.appSeeks, [])
+    }
+
+    func testMovesThePictureSlightlyWhenStartingAgainIsNotEnough() async {
+        make(script([("始めの文です", 1, 4)]))
+        stage.frozen = true // 再生し直しても、別の位置へ移るまで進まない
+        await session.begin()
+        await play(4)
+        XCTAssertEqual(session.phase, .stalled)
+        await play(5) { session.phase == .speaking }
+        XCTAssertEqual(session.phase, .speaking)
+        XCTAssertEqual(stage.appSeeks, [0.1])
+    }
+
+    func testWaitsForTheDataToArrive() async {
+        make(script([("始めの文です", 1, 4)]))
+        stage.stalled = true
+        await session.begin()
+        await play(20)
+        XCTAssertEqual(session.phase, .stalled)
+        XCTAssertEqual(stage.appSeeks, [], "届いている途中のデータを、取り直させない")
+        stage.stalled = false
+        await play(3) { session.phase == .speaking }
+        XCTAssertEqual(session.phase, .speaking)
     }
 
     func testTranslatesOnlyWhatIsNeeded() async {

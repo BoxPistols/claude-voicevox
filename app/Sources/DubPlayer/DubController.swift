@@ -315,6 +315,7 @@ import Foundation
             let session = DubSession(videoID: video.id, passages: passages, stage: stage, output: output,
                                      translate: translate, speak: speaker())
             session.silentRate = speed
+            session.onNote = { [weak self] in self?.journal.note($0) }
             session.onChange = { [weak self, weak session] in
                 guard let self, let session, session === self.session else { return }
                 if self.script != session.passages { self.script = session.passages }

@@ -21,6 +21,7 @@ extension DubController {
         case .running(.synthesizing): .busy("声を作っています")
         case .running(.speaking): .line(currentText)
         case .running(.silent): .note("話していない場面です")
+        case .running(.stalled): .busy("動画の読み込みを待っています")
         case .running(.paused): .note("一時停止しています")
         case .running(.advert): .note("広告の間は、元の音声で流します")
         case .running(.finished): .note("最後まで読みました")

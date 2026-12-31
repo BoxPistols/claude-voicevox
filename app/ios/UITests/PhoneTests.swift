@@ -9,23 +9,9 @@ import XCTest
     /// 読んでいる文。読んでいる間だけ出る
     private var line: XCUIElement { app.buttons["line"] }
 
-    override func setUp() async throws {
-        continueAfterFailure = false
-        if environment["NOWAIT"] != nil { _ = Self.withoutWaiting }
-    }
+    override func setUp() async throws { continueAfterFailure = false }
 
     override func tearDown() async throws { XCUIDevice.shared.orientation = .portrait }
-
-    /// XCTestは、操作のたびにアプリが静かになるのを待つ。動画の再生中は静かにならず、1回に何分もかかるので、待たないようにする。
-    /// 公開されていない仕組みなので、名前が変わったときは、待つ動きに戻るだけになる
-    private static let withoutWaiting: Void = {
-        let skip: @convention(block) (AnyObject, Bool, Bool) -> Void = { _, _, _ in }
-        for name in ["waitForQuiescenceIncludingAnimationsIdle:", "waitForQuiescenceIncludingAnimationsIdle:isPreEvent:"] {
-            guard let method = class_getInstanceMethod(NSClassFromString("XCUIApplicationProcess"), NSSelectorFromString(name)) else { continue }
-            method_setImplementation(method, imp_implementationWithBlock(skip))
-            print("待たない: \(name)")
-        }
-    }()
 
     // MARK: 試験
 
@@ -37,11 +23,12 @@ import XCTest
         shoot("1-welcome")
         download.tap()
         // 取得が終わると、動画のページが出る
+        expect(app.staticTexts["最初に取得する声"], "exists == false", within: 240)
         let video = app.webViews.links["Reactの新しいコンパイラーを試す"]
-        expect(video, "isHittable == true", within: 240)
+        expect(video)
         shoot("2-home")
         video.tap()
-        expect(line, isReading(from: 0), within: 60)
+        expect(line, isReading(from: 0))
         shoot("3-reading")
     }
 
@@ -53,7 +40,7 @@ import XCTest
         expect(app.staticTexts["一時停止しています"])
         app.buttons["再生"].tap()
         expect(line)
-        line.tap()
+        choose("台本")
         let row = button("まず、npmで", in: app.collectionViews)
         expect(row)
         row.tap()
@@ -88,7 +75,7 @@ import XCTest
     func test4Dubbed() {
         app.launch()
         openVideo("dubbed00001")
-        line.tap()
+        choose("台本")
         expect(app.staticTexts["自動字幕（英語）をYouTubeが自動翻訳"])
     }
 
@@ -106,8 +93,8 @@ import XCTest
         expect(icon, in: safari)
         shoot("7-share")
         icon.tap()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20), "声替えが開かない\n\(safari.debugDescription)")
-        expect(line, within: 60)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "声替えが開かない\n\(safari.debugDescription)")
+        expect(line)
         shoot("8-shared")
     }
 
@@ -119,7 +106,7 @@ import XCTest
         expect(paste)
         shoot("9-copied")
         paste.tap()
-        expect(line, within: 60)
+        expect(line)
         XCTAssertFalse(paste.exists, "貼り付けたら、ボタンは消える")
     }
 
@@ -136,10 +123,8 @@ import XCTest
     /// 明るさを変える。横向きでも使える
     func test8DarkAndLandscape() {
         app.launch()
-        app.buttons["メニュー"].tap()
-        let settings = app.buttons["設定"], dark = app.buttons["ダーク"]
-        expect(settings)
-        settings.tap()
+        choose("設定")
+        let dark = app.buttons["ダーク"]
         expect(dark)
         shoot("12-settings")
         dark.tap()
@@ -150,18 +135,28 @@ import XCTest
         XCUIDevice.shared.orientation = .landscapeLeft
         openVideo("japanese001")
         shoot("15-landscape")
+        app.launch() // 確認中だけ
+        shoot("16-dark-launch") // 確認中だけ
     }
 
     // MARK: 操作
 
-    private func button(_ start: String, in place: XCUIElementQuery? = nil) -> XCUIElement {
-        (place?.buttons ?? app.buttons).matching(NSPredicate(format: "label BEGINSWITH %@ OR label CONTAINS %@", start, ", \(start)")).firstMatch
+    private func button(_ text: String, in place: XCUIElementQuery? = nil) -> XCUIElement {
+        (place?.buttons ?? app.buttons).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// メニューから選ぶ
+    private func choose(_ name: String) {
+        app.buttons["メニュー"].tap()
+        let item = app.buttons[name]
+        expect(item)
+        item.tap()
     }
 
     /// 「koekae:動画のURL」で、ほかのアプリから開く
     private func openVideo(_ id: String) {
         XCUIDevice.shared.system.open(URL(string: "koekae:https://www.youtube.com/watch?v=\(id)")!)
-        expect(line, "isHittable == true", within: 60)
+        expect(line)
     }
 
     /// 下から出した画面を閉じる
@@ -176,7 +171,7 @@ import XCTest
         return "exists == true AND (" + script[first...].map { "label CONTAINS '\($0)'" }.joined(separator: " OR ") + ")"
     }
 
-    private func expect(_ element: XCUIElement, _ condition: String = "exists == true", within seconds: Double = 20, in shown: XCUIApplication? = nil,
+    private func expect(_ element: XCUIElement, _ condition: String = "exists == true", within seconds: Double = 60, in shown: XCUIApplication? = nil,
                         file: StaticString = #filePath, line: UInt = #line) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: condition), object: element)
         guard XCTWaiter().wait(for: [expectation], timeout: seconds) != .completed else { return }

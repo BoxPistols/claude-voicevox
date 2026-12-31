@@ -29,11 +29,6 @@ jobs:
       - uses: actions/checkout@v4
       # 本物のYouTubeへは、アプリからもiPhoneの共有の画面からも、つながらないようにする
       - run: echo "127.0.0.1 youtube.com www.youtube.com m.youtube.com youtu.be" | sudo tee -a /etc/hosts
-      # 確認中だけ: 15秒ごとの画面とCPUの使用量を残す
-      - name: 確認用の記録
-        run: |
-          mkdir -p screenshots
-          nohup bash -c 'while sleep 15; do t=$(date +%H%M%S); xcrun simctl io booted screenshot "screenshots/timeline-$t.png"; (echo "== $t"; ps -Aro pcpu,rss,comm | head -9) >> screenshots/cpu.log; done' >/dev/null 2>&1 &
       - run: ./app/ios/test.sh screenshots
         timeout-minutes: 42 # 止まっても、撮れた写真と記録を残す
       - name: 実機向けにも組み立てられるか
@@ -53,11 +48,8 @@ jobs:
           cd screenshots
           shopt -s nullglob
           for f in *.png; do
-            size=1000; [[ $f = timeline-* ]] && size=440
-            sips -Z $size -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; rm "${f%.png}.jpg"
+            sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; rm "${f%.png}.jpg"
           done
-          cut -c1-400 app.log | head -1500 || true
-          cut -c1-150 cpu.log || true
-          grep -A400 "時間切れ\|が開かない\|error:" xcodebuild.log | head -4000 || true
+          grep -B60 -A300 "時間切れ\|が開かない\|error: -" xcodebuild.log | grep -v "ProcessAssertion\|cfprefsd\|AudioSession::beginInterruption" | cut -c1-500 | head -4000 || true
           for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -6); do echo "CRASH $f"; head -c 5000 "$f"; echo; done
           du -sh ../app/ios/.build/device/Build/Products/Release-iphoneos/KoekaePhone.app ../app/ios/.build/device/Build/Products/Release-iphoneos/KoekaePhone.app/* || true

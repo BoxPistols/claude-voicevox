@@ -19,11 +19,7 @@ private extension NSItemProvider {
     func load<Value: _ObjectiveCBridgeable>(_ type: Value.Type) async -> Value? where Value._ObjectiveCType: NSItemProviderReading {
         guard canLoadObject(ofClass: type) else { return nil }
         return await withCheckedContinuation { done in
-            let types = registeredTypeIdentifiers // 確認中だけ
-            _ = loadObject(ofClass: type) { value, error in
-                NSLog("確認: 受け取り %@ %@ → %@", "\(types)", "\(type)", value.map { "\($0)" } ?? "\(String(describing: error))") // 確認中だけ
-                done.resume(returning: value)
-            }
+            _ = loadObject(ofClass: type) { value, _ in done.resume(returning: value) }
         }
     }
 }

@@ -9,14 +9,18 @@ public struct VideoState: Codable, Equatable, Sendable {
     public var isAdvert: Bool
     /// 利用者が再生位置を動かした回数。アプリが動かした分は含めない
     public var seeks: Int
+    /// 続きを映すデータが届いているか
+    public var isReady: Bool
 
-    public init(videoID: String?, time: Double, isPaused: Bool = false, hasEnded: Bool = false, isAdvert: Bool = false, seeks: Int = 0) {
+    public init(videoID: String?, time: Double, isPaused: Bool = false, hasEnded: Bool = false, isAdvert: Bool = false,
+                seeks: Int = 0, isReady: Bool = true) {
         self.videoID = videoID
         self.time = time
         self.isPaused = isPaused
         self.hasEnded = hasEnded
         self.isAdvert = isAdvert
         self.seeks = seeks
+        self.isReady = isReady
     }
 }
 
@@ -55,6 +59,7 @@ public final class DubSession {
         case synthesizing  // 声ができるのを待っている。映像は止めてある
         case speaking
         case silent        // 話していない場面。映像だけが進む
+        case stalled       // 映像が進まない。多くは、データが届くのを待っている
         case paused
         case advert        // 広告。元の音のまま流す
         case finished
@@ -65,6 +70,8 @@ public final class DubSession {
     public private(set) var passages: [Passage] { didSet { onChange() } }
     public private(set) var current: LineID? { didSet { if current != oldValue { onChange() } } }
     public var onChange: () -> Void = {}
+    /// うまく動かないときに、原因を調べるための記録
+    public var onNote: (String) -> Void = { _ in }
     /// 話していない場面での映像の速さ
     public var silentRate = 1.0
 
@@ -100,6 +107,8 @@ public final class DubSession {
     private var position = 0.0
     /// 映像が最後に進んだときの、位置と時刻
     private var moved = (to: -Double.infinity, at: 0.0)
+    /// それから再生し直した回数
+    private var restarts = 0
     /// 速さを最後に変えたときの、位置と時刻と、読んでいた文
     private var rated: (from: Double, at: Double, line: LineID?) = (-.infinity, -.infinity, nil)
     private var knownSeeks: Int?
@@ -250,12 +259,19 @@ public final class DubSession {
     /// 再生中のはずの映像が進まないときは、再生し直す。動画を切り替えた直後に、まれに起きる。
     private func restartIfStuck(_ video: VideoState) async {
         // 止まっている間も、読み取った位置はごくわずかに揺れる
-        if abs(video.time - moved.to) > 0.02 || video.isPaused || video.hasEnded || isHolding {
-            return moved = (video.time, now())
+        if abs(video.time - moved.to) > 0.02 {
+            moved = (video.time, now())
+            restarts = 0
+        } else if video.isPaused || video.hasEnded || isHolding {
+            moved.at = now()
         }
         guard now() - moved.at > DubSession.stuck else { return }
         moved.at = now()
+        restarts += 1
+        onNote("映像が進まないので再生し直す \(restarts)回目 \(video.isReady ? "データあり" : "データ待ち")")
         await stage.setPlaying(false)
+        // それでも進まないときは、少し先へ移ると動き出す。データを待っているだけなら、待ち続ける
+        if restarts > 1, video.isReady { await seek(to: video.time + 0.1) }
         await play()
     }
 
@@ -328,7 +344,7 @@ public final class DubSession {
     private func runSilently(_ gap: Double) async -> Double {
         await set(rate: silentRate)
         await letGo()
-        phase = .silent
+        phase = restarts > 0 ? .stalled : .silent
         return min(0.1, max(0.01, gap / silentRate))
     }
 

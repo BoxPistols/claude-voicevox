@@ -58,6 +58,7 @@ struct VoiceSheet: View {
                     .buttonStyle(.borderless)
                     .disabled(controller.isPlaying) // 動画を読む声と重なる
             }
+            .separatorFromLeading()
             TuningSlider(name: "速さ", value: $controller.speed, range: DubController.speeds, scale: 10, format: "%.1f倍")
             TuningSlider(name: "高さ", value: $controller.tuning.pitch, range: Tuning.pitchRange, scale: 100, format: "%+.2f")
             TuningSlider(name: "抑揚", value: $controller.tuning.intonation, range: Tuning.intonationRange, scale: 10, format: "%.1f")
@@ -82,6 +83,7 @@ struct VoiceSheet: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .separatorFromLeading()
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 
@@ -93,6 +95,11 @@ struct VoiceSheet: View {
             Label(pack.size, systemImage: "arrow.down.circle").font(.subheadline).foregroundStyle(.secondary)
         }
     }
+}
+
+private extension View {
+    /// 行の下の線を、左端から引く。行の中にアイコン付きの文字があると、線はその文字の下からしか出ない
+    func separatorFromLeading() -> some View { alignmentGuide(.listRowSeparatorLeading) { $0[.leading] } }
 }
 
 extension VoicePack {

@@ -27,6 +27,8 @@ public struct Video: Equatable, Decodable, Sendable {
     @Published public private(set) var canGoForward = false
     @Published public private(set) var address: URL?
     @Published public private(set) var loadingFailed = false
+    /// ページを読み込んでいる間の、進み具合 (0〜1)
+    @Published public private(set) var progress: Double?
     /// YouTube以外のページを、ふだんのブラウザで開く
     public var openOutside: (URL) -> Void = { _ in }
 
@@ -64,6 +66,8 @@ public struct Video: Equatable, Decodable, Sendable {
         webView.publisher(for: \.canGoBack).sink { [weak self] in self?.canGoBack = $0 }.store(in: &watching)
         webView.publisher(for: \.canGoForward).sink { [weak self] in self?.canGoForward = $0 }.store(in: &watching)
         webView.publisher(for: \.url).sink { [weak self] in self?.address = $0 }.store(in: &watching)
+        webView.publisher(for: \.isLoading).combineLatest(webView.publisher(for: \.estimatedProgress)).removeDuplicates { $0 == $1 }
+            .sink { [weak self] isLoading, progress in self?.progress = isLoading ? progress : nil }.store(in: &watching)
     }
 
     public func open(_ url: URL) {

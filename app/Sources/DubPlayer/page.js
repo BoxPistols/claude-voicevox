@@ -201,6 +201,7 @@
         hasEnded: element?.ended ?? false,
         isAdvert: isAdvert(),
         seeks,
+        isReady: (element?.readyState ?? 0) > 2,
       }
     },
     captions,

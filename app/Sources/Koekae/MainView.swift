@@ -21,6 +21,7 @@ struct MainView: View {
             VStack(spacing: 0) {
                 WebPage(webView: stage.webView)
                     .overlay { if stage.loadingFailed { offline } }
+                    .overlay(alignment: .top) { if let progress = stage.progress { ProgressView(value: progress).progressViewStyle(.linear) } }
                 Divider()
                 ControlBar(controller: controller) {
                     panel = .voice

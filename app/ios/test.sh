@@ -34,33 +34,26 @@ run() {
   set +e
   xcodebuild "$@" -project Koekae.xcodeproj -scheme KoekaePhone -configuration Release -derivedDataPath .build/test \
     -destination "id=$PHONE" ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES HOME_PAGE=http://127.0.0.1:8765/ 2>&1 |
-    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "error:|warning: .*\.swift|^Test Case .*(passed|failed|skipped)|^(声づくり|確認)|待たない|Executed|\*\* |^ +t = "
+    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "error:|warning: .*\.swift|^Test Case .*(passed|failed|skipped)|^声づくり|Executed|\*\* |確認: 映像"
   result=${PIPESTATUS[0]}
   set -e
   return "$result"
 }
 run "組み立て" build-for-testing
-# 確認中だけ
-for place in "" KoekaePhone.app/Frameworks/; do
-  FRAMEWORK=.build/test/Build/Products/Release-iphonesimulator/${place}voicevox_onnxruntime.framework
-  echo "== $FRAMEWORK"; { codesign -dv "$FRAMEWORK" 2>&1 | head -8; codesign --verify --strict "$FRAMEWORK" && echo "署名は合っている"; } || true
-done
 # 初めての起動は、Macの処理を何分も使い切る。同時に進めると組み立てが何倍も遅くなるので、その後にする
 echo "== 起動 $(date +%T)"
 xcrun simctl shutdown "$PHONE" 2>/dev/null || true
 xcrun simctl erase "$PHONE"
 xcrun simctl bootstatus "$PHONE" -b >/dev/null
-# 確認中だけ
-xcrun simctl spawn "$PHONE" log stream --level debug --style compact --predicate 'eventMessage CONTAINS "確認:"' > "$OUT/app.log" 2>&1 &
 RESULT=0
 # 止まった試験は、途中で打ち切って次へ進む
 LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 480)
-run "画面" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || {
-  RESULT=1
-  # 確認中だけ: 待たない場合と比べる
-  for file in "$OUT"/[0-9f]*.png; do mv "$file" "$OUT/first-${file##*/}"; done
-  xcrun simctl uninstall "$PHONE" io.github.boxpistols.koekae || true
-  TEST_RUNNER_NOWAIT=1 run "画面（待たない）" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || true
-}
+run "画面" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || RESULT=1
 run "部品" test-without-building -only-testing:KoekaePhoneTests "${LIMIT[@]}" || RESULT=1
+# 確認中だけ: 映像が進まない現象がどのくらい起きて、直るかを、処理が混み合う中で繰り返し調べる
+sysctl hw.ncpu hw.memsize; yes >/dev/null & LOAD=$!; yes >/dev/null & LOAD="$LOAD $!"
+PLAIN=-only-testing:KoekaePhoneTests/PlayerTests/testPictureMovesAfterGoingBackAndForthWithPlainFiles
+TEST_RUNNER_KEEP=1 run "くり返し（古いページを残す）" test-without-building "$PLAIN" -test-iterations 12 "${LIMIT[@]}" || true
+run "くり返し（片付ける）" test-without-building "$PLAIN" "${PLAIN%WithPlainFiles}" -test-iterations 10 "${LIMIT[@]}" || true
+kill $LOAD
 exit $RESULT
