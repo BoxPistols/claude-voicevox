@@ -91,7 +91,11 @@
     if (info.locked) return
     video.src = '/video.mp4'
     player.playVideo()
-    if (info.advert) setTimeout(() => { player.classList.remove('ad-showing'); video.currentTime = 0 }, info.advert)
+    if (info.advert) setTimeout(() => {
+      window.advertWasMuted = video.muted // 試験で確かめる
+      player.classList.remove('ad-showing')
+      video.currentTime = 0
+    }, info.advert)
   }
   document.querySelector('nav').onclick = (event) => {
     event.preventDefault()

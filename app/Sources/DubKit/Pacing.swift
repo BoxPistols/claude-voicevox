@@ -19,7 +19,7 @@ enum Pacing {
         return slot.lowerBound + (slot.upperBound - slot.lowerBound) * min(1, max(0, spoken / voice))
     }
 
-    /// 1文を読んでいる間の、映像の動かし方。
+    /// 1文を読んでいる間の、映像の動かし方。声が終わるときに、映像もその文の終わりに着く速さを選ぶ。
     /// - Parameters:
     ///   - slot: その文が話されている動画の範囲
     ///   - voice: 作った声の長さ
@@ -28,10 +28,8 @@ enum Pacing {
     static func follow(slot: ClosedRange<Double>, voice: Double, spoken: Double, video: Double) -> Move {
         guard voice > 0 else { return .rate(1) }
         let target = expected(slot: slot, voice: voice, spoken: spoken)
-        let behind = target - video
-        if abs(behind) > farAway { return .seek(target) }
-        // ずれは2秒ほどかけて取り戻す
-        let rate = (slot.upperBound - slot.lowerBound) / voice + behind * 0.6
-        return .rate(min(rates.upperBound, max(rates.lowerBound, rate)))
+        if abs(target - video) > farAway { return .seek(target) }
+        let rest = max(0.5, voice - spoken) // 終わり際に、急な速さにしない
+        return .rate(min(rates.upperBound, max(rates.lowerBound, (slot.upperBound - video) / rest)))
     }
 }

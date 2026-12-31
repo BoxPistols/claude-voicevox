@@ -26,19 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sw_vers && swift --version
       - run: swift build --build-tests --package-path app
-      - name: 試験（止まる場所を調べる）
-        timeout-minutes: 6
-        run: |
-          B=$(swift build --show-bin-path --package-path app)/KoekaePackageTests.xctest
-          run() { perl -e 'alarm shift; exec @ARGV' "$1" xcrun xctest -XCTest "$2" "$B" >"/tmp/$3.log" 2>&1; echo "exit $?" >>"/tmp/$3.log"; }
-          run 60 DubKitTests.CaptionTrackTests,DubKitTests.DubSessionTests,DubKitTests.ReadingsTests,DubKitTests.ScriptTests kit &
-          run 60 DubKitTests.NetworkTests net &
-          run 240 DubPlayerTests.PlayerTests player &
-          run 120 DubPlayerTests.Experiment experiment &
-          wait
-          for f in experiment kit net player; do echo "==== $f"; cat /tmp/$f.log; done
-          find /tmp/ios/Build/Products -maxdepth 2 2>/dev/null | head
-          ! grep -L "^exit 0" /tmp/kit.log /tmp/net.log /tmp/player.log | grep .
+      - run: swift test --skip-build --parallel --num-workers 3 --package-path app
       - name: iPhone向けにも共通部分を組み立てられるか
         if: always()
         working-directory: app

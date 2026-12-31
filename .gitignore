@@ -2,3 +2,4 @@
 *.wav
 config/config.json
 app/.build/
+__pycache__/

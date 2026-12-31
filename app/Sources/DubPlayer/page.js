@@ -93,13 +93,25 @@
   let lastTime = 0
   let ownSeek = null
 
+  // 声を替えている間は音を消し、速さを合わせる。広告は元の音と速さのまま流す。
   // YouTubeが音や速さを戻すことがあるため、様子を見るたびに合わせ直す
+  let duringAdvert = false
   const apply = () => {
     const element = video()
-    if (!taken || !element || isAdvert()) return
+    if (!taken || !element) return
+    if (isAdvert()) {
+      if (duringAdvert) return
+      duringAdvert = true
+      element.muted = false
+      element.playbackRate = taken.rate
+      return
+    }
+    duringAdvert = false
     if (!element.muted) element.muted = true
     if (Math.abs(element.playbackRate - rate) > 0.01) element.playbackRate = rate
   }
+  // 広告の始まりと終わりは、プレーヤーのclassの変化で分かる
+  const advertObserver = new MutationObserver(apply)
 
   document.addEventListener('seeking', ({ target }) => {
     if (target !== video() || isAdvert()) return
@@ -141,8 +153,10 @@
     take() {
       const element = video()
       if (!element) return
+      if (!taken) duringAdvert = false
       taken ??= { rate: element.playbackRate }
       rate = 1
+      advertObserver.observe(player(), { attributes: true, attributeFilter: ['class'] })
       apply()
     },
     release() {

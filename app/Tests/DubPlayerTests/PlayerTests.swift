@@ -6,7 +6,7 @@ import XCTest
 @testable import DubPlayer
 
 /// 音を出さずに、時間だけが進む声。
-@MainActor final class SilentOutput: VoiceOutput {
+@MainActor private final class SilentOutput: VoiceOutput {
     private(set) var count = 0
     private var length = 0.0, played = 0.0, startedAt: Double?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -45,7 +45,6 @@ import XCTest
     private lazy var defaults = UserDefaults(suiteName: suite)!
 
     override func setUp() async throws {
-        NSApplication.shared.setActivationPolicy(.accessory) // 窓を出せるようにする
         server = try StandIn()
         stage = WebStage(home: server.address)
         window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 1000, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
@@ -123,10 +122,12 @@ import XCTest
         var muted = try await isMuted(), rate = try await script("video.playbackRate") as? Double
         XCTAssertTrue(muted)
         XCTAssertEqual(rate, 2)
-        let before = await stage.state()?.time ?? 0, clock = Date()
-        try await Task.sleep(nanoseconds: 2_000_000_000)
-        let moved = (await stage.state()?.time ?? 0) - before
-        XCTAssertEqual(moved / Date().timeIntervalSince(clock), 2, accuracy: 0.4, "指定した速さで進む")
+        try await wait(20, "指定した速さで進む") {
+            let before = await stage.state()?.time ?? 0, clock = Date()
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            let moved = (await stage.state()?.time ?? 0) - before
+            return abs(moved / Date().timeIntervalSince(clock) - 2) < 0.3
+        }
         await stage.seek(to: 20)
         await wait { (await stage.state()?.time ?? 0) >= 20 }
         var seeks = await stage.state()?.seeks
@@ -140,6 +141,19 @@ import XCTest
         rate = try await script("video.playbackRate") as? Double
         XCTAssertFalse(muted)
         XCTAssertEqual(rate, 1)
+    }
+
+    func testAdvertKeepsItsSoundEvenWhilePreparing() async throws {
+        open("japanese001")
+        await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
+        await stage.takeOver()
+        await stage.setRate(2)
+        _ = try await script("document.getElementById('movie_player').classList.add('ad-showing')")
+        var muted = try await isMuted()
+        XCTAssertFalse(muted, "広告の音は消さない")
+        _ = try await script("document.getElementById('movie_player').classList.remove('ad-showing')")
+        muted = try await isMuted()
+        XCTAssertTrue(muted, "広告が終わったら、すぐに消す")
     }
 
     func testKeepsPlayingBehindOtherWindows() async throws {
@@ -250,13 +264,28 @@ import XCTest
         open("japanese001")
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
         _ = try await script("document.querySelector('nav a:nth-child(5)').click()")
-        await wait(5, "広告") { controller.status == .running(.advert) }
-        let muted = try await isMuted()
-        XCTAssertFalse(muted, "広告の音は消さない")
+        try await wait(20, "広告が終わる") { try await script("window.advertWasMuted !== undefined") as? Bool == true }
+        let muted = try await script("window.advertWasMuted") as? Bool
+        XCTAssertEqual(muted, false, "広告の音は消さない")
         await wait(20, "広告の後に読む") { controller.status == .running(.speaking) }
         XCTAssertEqual(controller.title, "広告から始まる動画")
         _ = try await script("history.back()")
         await wait(20, "戻った動画を読む") { controller.title == "Reactの新しいコンパイラーを試す" && controller.status == .running(.speaking) }
+    }
+
+    func testPictureMovesAfterGoingBackAndForth() async throws {
+        makeController(speed: 1)
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        _ = try await script("document.querySelector('nav a:nth-child(3)').click()")
+        for n in 0..<5 {
+            let title = n % 2 == 0 ? "自動で吹き替えられた動画" : "Reactの新しいコンパイラーを試す"
+            await wait(15, "\(n)回目の移動の後に、映像が進む") {
+                let time = await stage.state()?.time ?? 0
+                return controller.title == title && controller.status == .running(.speaking) && time > 1
+            }
+            _ = try await script(n % 2 == 0 ? "history.back()" : "history.forward()")
+        }
     }
 
     func testStartsWhenTheEngineStarts() async throws {

@@ -94,6 +94,12 @@ public final class DubSession {
     private var hasEnded = false
     private var releasedAt = -Double.infinity
     private var soughtAt = -Double.infinity
+    /// 映像の今の位置
+    private var position = 0.0
+    /// 映像が最後に進んだときの、位置と時刻
+    private var moved = (to: -Double.infinity, at: 0.0)
+    /// 速さを最後に変えたときの、位置と時刻と、読んでいた文
+    private var rated: (from: Double, at: Double, line: LineID?) = (-.infinity, -.infinity, nil)
     private var knownSeeks: Int?
     private var rate = 1.0
     private let now: () -> Double
@@ -197,6 +203,7 @@ public final class DubSession {
             return 0
         }
         hasEnded = video.hasEnded
+        position = video.time
         if video.isAdvert {
             if phase != .advert {
                 output.pause()
@@ -233,7 +240,20 @@ public final class DubSession {
             phase = speaking == nil ? .silent : .speaking
             output.resume()
         }
+        await restartIfStuck(video)
         return await advance(video)
+    }
+
+    /// 再生中のはずの映像が進まないときは、再生し直す。動画を切り替えた直後に、まれに起きる。
+    private func restartIfStuck(_ video: VideoState) async {
+        // 止まっている間も、読み取った位置はごくわずかに揺れる
+        if abs(video.time - moved.to) > 0.02 || video.isPaused || video.hasEnded || isHolding {
+            return moved = (video.time, now())
+        }
+        guard now() - moved.at > DubSession.stuck else { return }
+        moved.at = now()
+        await stage.setPlaying(false)
+        await play()
     }
 
     private func advance(_ video: VideoState) async -> Double {
@@ -247,8 +267,8 @@ public final class DubSession {
             self.speaking = nil
         }
         guard let id = cursor else {
-            await letGo()
             await set(rate: 1)
+            await letGo()
             current = nil
             phase = .finished
             return 0.3
@@ -271,7 +291,6 @@ public final class DubSession {
         let gap = line.start - video.time
         if gap > 0.15, line.start - spokenUntil > 0.15, !video.hasEnded { return await runSilently(gap) }
         if abs(gap) > 2 { await seek(to: line.start) }
-        await letGo()
         guard isRunning else { return 0 }
         let length: Double
         do {
@@ -287,6 +306,7 @@ public final class DubSession {
         current = id
         phase = .speaking
         await follow(video.time, speaking!)
+        await letGo()
         return min(0.1, length)
     }
 
@@ -303,24 +323,31 @@ public final class DubSession {
     }
 
     private func runSilently(_ gap: Double) async -> Double {
-        await letGo()
         await set(rate: silentRate)
+        await letGo()
         phase = .silent
         return min(0.1, max(0.01, gap / silentRate))
     }
 
     private func follow(_ time: Double, _ speaking: (line: Line, slot: ClosedRange<Double>, length: Double)) async {
         switch Pacing.follow(slot: speaking.slot, voice: speaking.length, spoken: output.position, video: time) {
-        case .rate(let rate): await set(rate: rate)
+        case .rate(let new):
+            // 速さは文の始まりに決める。途中では、このままだと文の終わりで0.3秒より外れるときだけ直す
+            let error = abs(new - rate) * max(0, speaking.length - output.position)
+            if error > 0.3, rated.line != speaking.line.id || now() - rated.at > 1 { await set(rate: new) }
         // 読み込みの遅い回線で飛ばし続けないよう、間をあける
         case .seek(let target) where now() - soughtAt > 3: await seek(to: target)
         case .seek(let target): await set(rate: target > time ? Pacing.rates.upperBound : Pacing.rates.lowerBound)
         }
     }
 
+    /// 速さを変えると、映像は少しの間止まることがある。変え続けると動き出せないので、
+    /// 前の変更の後に映像が進んだのを見てから、次を頼む。
     private func set(rate new: Double) async {
-        guard abs(new - rate) > 0.03 else { return }
+        guard abs(new - rate) > 0.01 else { return }
+        guard isHolding || (now() - rated.at > 0.3 && abs(position - rated.from) > 0.05) else { return }
         rate = new
+        rated = (position, now(), speaking?.line.id)
         await stage.setRate(new)
     }
 
@@ -390,6 +417,8 @@ public final class DubSession {
         return min(end, line.start + max(0.1, length * DubSession.fastest))
     }
 
+    /// これより長く映像が進まなければ、止まってしまったとみなす (秒)
+    private static let stuck = 2.0
     /// これより長く話していなければ、話の無い場面とみなす (秒)
     private static let silence = 1.2
     /// 読んでいる間の映像の速さの上限

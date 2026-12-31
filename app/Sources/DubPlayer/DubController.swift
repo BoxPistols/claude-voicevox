@@ -221,7 +221,7 @@ import Foundation
     }
 
     private func look() async {
-        let state = await stage.state(), video = await stage.video()
+        let video = await stage.video(), state = await stage.state()
         guard !Task.isCancelled else { return }
         guard let video else {
             givenUp = nil

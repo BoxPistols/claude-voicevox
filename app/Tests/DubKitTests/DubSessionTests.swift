@@ -3,12 +3,16 @@ import XCTest
 
 /// 模擬の動画。テストが進めた分だけ時間が進む。
 @MainActor private final class Stage: VideoStage {
-    var time = 0.0, rate = 1.0, playing = true, isTaken = false, advert = false, stalled = false
+    var time = 0.0, rate = 1.0, playing = true, isTaken = false, advert = false, stalled = false, stuck = false
     var length = 1000.0, seeks = 0, appSeeks: [Double] = [], id = "v"
     var log: [String] = []
+    /// 速さを変えるたびに、映像が止まる長さ (秒)
+    var pauseOnChange = 0.0, changes = 0
+    private var cueing = 0.0
 
     func advance(_ dt: Double) {
-        if playing, !advert, !stalled { time = min(length, time + rate * dt) }
+        if playing, cueing > 0 { cueing -= dt; return }
+        if playing, !advert, !stalled, !stuck { time = min(length, time + rate * dt) }
         if time >= length { playing = false }
     }
     func userSeeks(to t: Double) { time = t; seeks += 1 }
@@ -18,8 +22,13 @@ import XCTest
     }
     func takeOver() async { isTaken = true; log.append("take") }
     func release() async { isTaken = false; rate = 1; log.append("release") }
-    func setRate(_ rate: Double) async { self.rate = rate }
+    func setRate(_ rate: Double) async {
+        self.rate = rate
+        changes += 1
+        cueing = pauseOnChange
+    }
     func setPlaying(_ playing: Bool) async {
+        if !playing { stuck = false }
         self.playing = playing
         if playing, time >= length { userSeeks(to: 0) } // YouTubeは、終わった動画を最初から再生する
     }
@@ -228,6 +237,31 @@ final class DubSessionTests: XCTestCase {
         worst = 0
         await play(6, measuring: true)
         XCTAssertLessThan(worst, 1)
+    }
+
+    /// MP4をそのまま再生するページでは、速さを変えるたびに再生の準備がやり直しになる。
+    func testPictureKeepsMovingWhenEachChangeOfSpeedStopsItBriefly() async {
+        stage.pauseOnChange = 0.25
+        make(evenScript())
+        await session.begin()
+        await play(3)
+        XCTAssertGreaterThan(stage.time, 1.5, "映像が動き出す")
+        await play(120, measuring: true) { session.phase == .finished }
+        XCTAssertEqual(output.spoken.count, 20)
+        XCTAssertLessThan(worst, 1.5)
+        XCTAssertLessThan(Double(stage.changes) / clock, 1.5, "1秒あたりの、速さを変えた回数")
+    }
+
+    func testStartsThePictureAgainWhenItIsStuck() async {
+        make(script([("始めの文です", 1, 4)]))
+        stage.stuck = true // 再生中と言いながら、進まない
+        await session.begin()
+        await play(1.5)
+        XCTAssertEqual(session.phase, .silent)
+        XCTAssertEqual(stage.time, 0)
+        await play(4) { session.phase == .speaking }
+        XCTAssertEqual(session.phase, .speaking)
+        XCTAssertEqual(output.spoken, ["始めの文です"])
     }
 
     func testTranslatesOnlyWhatIsNeeded() async {
