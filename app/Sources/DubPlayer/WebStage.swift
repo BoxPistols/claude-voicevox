@@ -8,6 +8,8 @@ public struct Video: Equatable, Decodable, Sendable {
     public var id: String
     public var title: String
     public var isLive: Bool
+    /// ログインや年齢の確認が要る動画ではfalse
+    public var isPlayable: Bool
     /// 自動で吹き替えられた動画の、元の言語。分からなければnil
     public var originalLanguage: String?
     public var tracks: [CaptionTrack]

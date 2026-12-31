@@ -118,6 +118,7 @@
         id,
         title: info.title ?? '',
         isLive: Boolean(info.isLive || info.isUpcoming),
+        isPlayable: (details().playabilityStatus?.status ?? 'OK') === 'OK',
         originalLanguage: originalLanguage(),
         tracks: captionTracks().map(({ vssId, languageCode, kind }) => (
           { id: vssId, language: languageCode, isAutomatic: kind === 'asr' })),

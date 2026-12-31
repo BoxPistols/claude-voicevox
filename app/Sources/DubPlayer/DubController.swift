@@ -69,11 +69,11 @@ import Foundation
     private var opened: Set<EngineKind> = []
     private var activity: NSObjectProtocol?
 
-    public init(stage: WebStage, output: VoiceOutput = AudioOutput(), sampleOutput: VoiceOutput = AudioOutput(),
+    public init(stage: WebStage, output: VoiceOutput? = nil, sampleOutput: VoiceOutput? = nil,
                 defaults: UserDefaults = .standard, cacheFolder: URL? = nil) {
         self.stage = stage
-        self.output = output
-        self.sampleOutput = sampleOutput
+        self.output = output ?? AudioOutput()
+        self.sampleOutput = sampleOutput ?? AudioOutput()
         self.defaults = defaults
         self.cacheFolder = cacheFolder ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("io.github.boxpistols.koekae/translations")
@@ -235,6 +235,7 @@ import Foundation
         status = .loading
         await stage.take()
         do {
+            if !video.isPlayable { throw Problem("この動画は再生できません。ページに出ている案内を確かめてください", .retry) }
             if video.isLive { throw Problem("ライブ配信は読めません。終わった後の録画なら、字幕が付くと読めます") }
             try await wake(engine(voice.engine))
             let (passages, translate) = try await prepareScript(of: video)
@@ -298,9 +299,13 @@ import Foundation
             throw Problem("この動画には字幕がありません。元の音声のまま再生します")
         }
         source = choice.label
-        let cached = scripts[video.id + choice.label]
-        let passages = try await cached ?? loadCaptions(of: video, choice)
-        scripts[video.id + choice.label] = passages
+        let passages: [Passage]
+        if let loaded = scripts[video.id + choice.label] {
+            passages = loaded
+        } else {
+            passages = try await loadCaptions(of: video, choice)
+            scripts[video.id + choice.label] = passages
+        }
         guard choice.route == .deepL, let key else { return (passages, nil) }
 
         let deepL = DeepL(key: key, address: defaults.string(forKey: "deepLAddress").flatMap(URL.init(string:)))
