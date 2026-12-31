@@ -1,5 +1,5 @@
 #!/bin/bash
-# vv - VOICEVOX 読み上げ CLI (話速制御 + 読み上げ順の直列化)
+# vv - VOICEVOX / AivisSpeech 読み上げ CLI (話速制御 + 読み上げ順の直列化)
 #
 # 参照元: https://github.com/john-rocky/voicevoice (MIT)
 #   本スクリプトは同ツールを参考にした独立実装で、フォークではない。
@@ -21,26 +21,37 @@ SPEAKER=126
 SPEED=1.3
 HOST="http://127.0.0.1:50021"
 WAIT_TIMEOUT=180
+ENGINE="auto"                              # auto | voicevox | aivis
+AIVIS_HOST="http://127.0.0.1:10101"
+AIVIS_SPEAKER=""                           # 空なら、最初に見つかった話者
 
 if [ -f "$CONFIG" ]; then
   SPEAKER=$("$JQ" -r ".speaker // $SPEAKER" "$CONFIG" 2>/dev/null || echo "$SPEAKER")
   SPEED=$("$JQ" -r ".speed // $SPEED" "$CONFIG" 2>/dev/null || echo "$SPEED")
   HOST=$("$JQ" -r ".host // \"$HOST\"" "$CONFIG" 2>/dev/null || echo "$HOST")
   WAIT_TIMEOUT=$("$JQ" -r ".waitTimeout // $WAIT_TIMEOUT" "$CONFIG" 2>/dev/null || echo "$WAIT_TIMEOUT")
+  ENGINE=$("$JQ" -r ".engine // \"$ENGINE\"" "$CONFIG" 2>/dev/null || echo "$ENGINE")
+  AIVIS_HOST=$("$JQ" -r ".aivisHost // \"$AIVIS_HOST\"" "$CONFIG" 2>/dev/null || echo "$AIVIS_HOST")
+  AIVIS_SPEAKER=$("$JQ" -r ".aivisSpeaker // empty" "$CONFIG" 2>/dev/null)
 fi
 [ -n "$VV_SPEAKER" ] && SPEAKER="$VV_SPEAKER"
 [ -n "$VV_SPEED" ] && SPEED="$VV_SPEED"
 [ -n "$VV_HOST" ] && HOST="$VV_HOST"
+[ -n "$VV_ENGINE" ] && ENGINE="$VV_ENGINE"
+[ -n "$VV_AIVIS_HOST" ] && AIVIS_HOST="$VV_AIVIS_HOST"
+[ -n "$VV_AIVIS_SPEAKER" ] && AIVIS_SPEAKER="$VV_AIVIS_SPEAKER"
 
 OUT=""
 TEXT=""
 TAG="default"
 USE_QUEUE=1
 LIST=0
+ARG_SPEAKER=""
+ARG_HOST=""
 
 usage() {
   cat <<'USAGE'
-vv - VOICEVOX 読み上げ (話速制御 + 読み上げ順の直列化)
+vv - VOICEVOX / AivisSpeech 読み上げ (話速制御 + 読み上げ順の直列化)
 
 使い方:
   vv "読み上げるテキスト"
@@ -51,7 +62,8 @@ vv - VOICEVOX 読み上げ (話速制御 + 読み上げ順の直列化)
 オプション:
   -s, --speaker ID    話者ID
       --speed VALUE   話速 0.5-2.0
-  -H, --host URL      VOICEVOX engine URL
+  -e, --engine NAME   auto | voicevox | aivis。auto は VOICEVOX、無ければ AivisSpeech
+  -H, --host URL      エンジンの接続先
   -o, --out FILE      再生せず WAV を保存
       --tag NAME      セッション識別子。同じ tag の再生は新しいもので置き換わる
       --no-queue      順番待ちせず即座に再生する
@@ -62,6 +74,9 @@ vv - VOICEVOX 読み上げ (話速制御 + 読み上げ順の直列化)
   vv config show                 現在の設定を表示
   vv config speaker|speed|host|waitTimeout <値>
   vv config ytSpeaker <値>       vv yt で使う話者
+  vv config engine auto|voicevox|aivis
+  vv config aivisSpeaker|aivisHost <値>
+  vv engines                     エンジンの起動状態と、いま使われる方
   vv cancel [--tag NAME]         再生中/待機中を取り消す
   vv queue                       待機中の一覧
   vv on|off|status               自動読み上げの有効化 / 無効化 / 状態表示
@@ -70,6 +85,27 @@ vv - VOICEVOX 読み上げ (話速制御 + 読み上げ順の直列化)
 
 複数のターミナルから同時に呼ばれても、先着順に1つずつ読み上げる。
 USAGE
+}
+
+# ---- エンジンの選択 ----
+
+alive() { curl -s -f -m 2 "$1/version" >/dev/null 2>&1; }
+
+# ENGINE から実際に使う方を決め、USE / HOST / SPEAKER を確定させる。
+# 話者IDはエンジンごとに別物なので、-s で指定されたときは別のエンジンへ切り替えない。
+pick_engine() {
+  case "$ENGINE" in
+    voicevox) USE=voicevox ;;
+    aivis|aivisspeech) USE=aivis ;;
+    auto)
+      USE=voicevox
+      if [ -z "$ARG_SPEAKER$ARG_HOST$VV_HOST" ] && ! alive "$HOST" && alive "$AIVIS_HOST"; then USE=aivis; fi ;;
+    *) echo "Error: 不明なエンジン: $ENGINE (auto / voicevox / aivis)" >&2; exit 1 ;;
+  esac
+  if [ "$USE" = aivis ]; then HOST="$AIVIS_HOST"; SPEAKER="$AIVIS_SPEAKER"; NAME="AivisSpeech"; else NAME="VOICEVOX"; fi
+  [ -n "$ARG_HOST" ] && HOST="$ARG_HOST"
+  [ -n "$ARG_SPEAKER" ] && SPEAKER="$ARG_SPEAKER"
+  return 0
 }
 
 # ---- キュー操作 ----
@@ -121,6 +157,12 @@ case "$1" in
   yt)
     shift
     exec "$(dirname "$0")/vv-yt" "$@" ;;
+  engines)
+    if alive "$HOST"; then echo "VOICEVOX     起動中  $HOST"; else echo "VOICEVOX     停止    $HOST"; fi
+    if alive "$AIVIS_HOST"; then echo "AivisSpeech  起動中  $AIVIS_HOST"; else echo "AivisSpeech  停止    $AIVIS_HOST"; fi
+    pick_engine
+    if alive "$HOST"; then echo "使われる方: $NAME (設定: $ENGINE)"; else echo "使われる方: なし (設定: $ENGINE)"; fi
+    exit 0 ;;
   setup|uninstall)
     exec voicevoice "$@" ;;
   queue)
@@ -154,14 +196,16 @@ case "$1" in
     [ -f "$CONFIG" ] || echo '{}' > "$CONFIG"
     case "$1" in
       show|"") "$JQ" . "$CONFIG"; exit 0 ;;
-      speaker|speed|host|waitTimeout|ytSpeaker)
+      speaker|speed|host|waitTimeout|engine|aivisSpeaker|aivisHost|ytSpeaker)
         key="$1"; val="$2"
         [ -z "$val" ] && { echo "Error: $key の値が必要です" >&2; exit 1; }
-        if [ "$key" = "host" ]; then
-          "$JQ" --arg k "$key" --arg v "$val" '.[$k]=$v' "$CONFIG" > "$CONFIG.tmp"
-        else
-          "$JQ" --arg k "$key" --argjson v "$val" '.[$k]=$v' "$CONFIG" > "$CONFIG.tmp"
+        if [ "$key" = "engine" ]; then
+          case "$val" in auto|voicevox|aivis) ;; *) echo "Error: engine は auto / voicevox / aivis のどれかです" >&2; exit 1 ;; esac
         fi
+        case "$key" in
+          host|aivisHost|engine) "$JQ" --arg k "$key" --arg v "$val" '.[$k]=$v' "$CONFIG" > "$CONFIG.tmp" ;;
+          *) "$JQ" --arg k "$key" --argjson v "$val" '.[$k]=$v' "$CONFIG" > "$CONFIG.tmp" ;;
+        esac || { rm -f "$CONFIG.tmp"; echo "Error: $key には数値を指定してください" >&2; exit 1; }
         mv "$CONFIG.tmp" "$CONFIG"
         "$JQ" . "$CONFIG"; exit 0 ;;
       *) echo "Error: 不明な config キー: $1" >&2; exit 1 ;;
@@ -170,9 +214,14 @@ esac
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -s|--speaker) SPEAKER="$2"; shift 2 ;;
+    -s|--speaker|-e|--engine|--speed|-H|--host|-o|--out|--tag)
+      [ $# -ge 2 ] || { echo "Error: $1 には値が必要です" >&2; exit 1; } ;;
+  esac
+  case "$1" in
+    -s|--speaker) ARG_SPEAKER="$2"; shift 2 ;;
+    -e|--engine)  ENGINE="$2";  shift 2 ;;
     --speed)      SPEED="$2";   shift 2 ;;
-    -H|--host)    HOST="$2";    shift 2 ;;
+    -H|--host)    ARG_HOST="$2"; shift 2 ;;
     -o|--out)     OUT="$2";     shift 2 ;;
     --tag)        TAG="$2";     shift 2 ;;
     --no-queue)   USE_QUEUE=0;  shift ;;
@@ -182,8 +231,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-curl -s -m 2 "$HOST/version" >/dev/null 2>&1 || {
-  echo "Error: VOICEVOX engine に接続できません ($HOST)" >&2; exit 1; }
+pick_engine
+alive "$HOST" || {
+  echo "Error: $NAME に接続できません ($HOST)。アプリを起動してください" >&2; exit 1; }
 
 if [ "$LIST" = "1" ]; then
   curl -s "$HOST/speakers" | "$JQ" -r '.[] | .name as $n | .styles[] | "\(.id)\t\($n) (\(.name))"'
@@ -192,6 +242,11 @@ fi
 
 [ -z "$TEXT" ] && [ ! -t 0 ] && TEXT=$(cat)
 [ -z "$TEXT" ] && { usage; exit 1; }
+
+if [ -z "$SPEAKER" ]; then
+  SPEAKER=$(curl -s "$HOST/speakers" | "$JQ" -r '[.[].styles[] | select((.type // "talk") == "talk") | .id][0] // empty')
+  [ -z "$SPEAKER" ] && { echo "Error: $NAME に話者がありません" >&2; exit 1; }
+fi
 
 START=$(now_ms)
 
