@@ -138,10 +138,7 @@ import XCTest
         XCTAssertEqual(seeks, 1, "利用者が動かした分は数える")
         // YouTubeは、動画ごとに音の大きさをそろえる
         _ = try await script("video.volume = 0.6")
-        try await wait {
-            _ = await stage.state()
-            return try await isMuted()
-        }
+        try await wait { try await isMuted() }
         await stage.release()
         let volume = try await script("video.muted ? 0 : video.volume") as? Double
         rate = try await script("video.playbackRate") as? Double
@@ -160,6 +157,25 @@ import XCTest
         _ = try await script("document.getElementById('movie_player').classList.remove('ad-showing')")
         muted = try await isMuted()
         XCTAssertTrue(muted, "広告が終わったら、すぐに消す")
+    }
+
+    func testOriginalVoiceDoesNotLeakIntoTheNextVideo() async throws {
+        open("japanese001")
+        await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
+        await stage.takeOver()
+        // アプリが様子を見に行かない間も、消えたままになっているかを5ミリ秒ごとに確かめる
+        _ = try await script("""
+            setInterval(() => {
+              const isSilent = video.paused || video.readyState < 3 || video.muted || video.volume < 0.001
+              window.heard = (window.heard ?? 0) + (isSilent ? 0 : 5)
+            }, 5)
+            """)
+        _ = try await script("document.querySelector('nav a:nth-child(2)').click()")
+        try await wait(20, "次の動画が進む") {
+            try await script("document.title === 'Trying the new React compiler' && video.currentTime > 0.5") as? Bool == true
+        }
+        let heard = try await script("window.heard") as? Int
+        XCTAssertEqual(heard, 0, "元の音が聞こえた時間 (ミリ秒)")
     }
 
     func testKeepsPlayingBehindOtherWindows() async throws {

@@ -45,14 +45,6 @@ jobs:
       - run: sudo xcode-select -s /Library/Developer/CommandLineTools && swift --version
       - run: ./app/install.sh build
       - run: ./app/Tests/screenshots.sh screenshots
-      - name: 画面をログにも出す
-        if: ${{ !cancelled() }}
-        run: |
-          for f in screenshots/*.png; do
-            case $(basename "$f") in script.png|voice.png) set -- -s formatOptions 85;; *) set -- -Z 1500 -s formatOptions 55;; esac
-            sips "$@" -s format jpeg "$f" --out /tmp/shot.jpg >/dev/null
-            echo "BEGIN $(basename "$f" .png)"; base64 -b 4000 -i /tmp/shot.jpg; echo "END"
-          done
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

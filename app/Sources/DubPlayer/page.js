@@ -95,10 +95,12 @@
 
   // 完全に消音すると、窓が隠れたときにmacOS 15が映像を止める。聞こえない大きさにして避ける
   const QUIET = 0.0001
+  let hushedAt = 0
   const hush = (element) => {
     if (element.volume > QUIET) {
       taken.volume = element.volume // YouTubeは動画ごとに大きさを変える。元に戻すときは最後の値にする
       element.volume = QUIET
+      hushedAt = performance.now()
     }
     const isStillLoud = element.volume > QUIET // iPhoneでは大きさを変えられない
     if (element.muted !== isStillLoud) element.muted = isStillLoud
@@ -127,6 +129,14 @@
   }
   // 広告の始まりと終わりは、プレーヤーのclassの変化で分かる
   const advertObserver = new MutationObserver(apply)
+  // 次の動画へ移ると、YouTubeが音の大きさを設定し直す。元の声が漏れないよう、その場で消す。
+  // volumechangeは、直後に次の動画を読み込むと届かない
+  for (const change of ['volumechange', 'loadstart', 'playing']) {
+    document.addEventListener(change, ({ target }) => {
+      const isTugOfWar = performance.now() - hushedAt < 10 // 消した直後に戻されたら、続けて争わない
+      if (target === video() && !isTugOfWar) apply()
+    }, true)
+  }
 
   document.addEventListener('seeking', ({ target }) => {
     if (target !== video() || isAdvert()) return

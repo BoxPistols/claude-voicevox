@@ -71,6 +71,7 @@
 
   // YouTubeと同じく、映像と音声を別々に受け取り、つないで再生する。window.plainのときは、1つのファイルをそのまま再生する
   const load = () => {
+    video.volume = 0.5 // YouTubeは、動画ごとに音の大きさをそろえる
     if (window.plain) { video.src = '/video.mp4'; return }
     const source = new MediaSource()
     video.src = URL.createObjectURL(source)
