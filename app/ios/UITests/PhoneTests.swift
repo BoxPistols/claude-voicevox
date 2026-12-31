@@ -11,7 +11,7 @@ import XCTest
 
     override func setUp() async throws {
         continueAfterFailure = false
-        if environment["WAITS"] == nil { _ = Self.withoutWaiting }
+        if environment["NOWAIT"] != nil { _ = Self.withoutWaiting }
     }
 
     /// XCTestは、操作のたびにアプリが静かになるのを待つ。動画の再生中は静かにならず、1回に何分もかかるので、待たないようにする。

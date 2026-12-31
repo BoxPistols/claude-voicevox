@@ -44,14 +44,22 @@ run() {
   set -e
   return "$result"
 }
-run "組み立て" build-for-testing -showBuildTimingSummary
-grep -A40 "Build Timing Summary" "$OUT/xcodebuild.log" || true
+run "組み立て" build-for-testing
+# 確認中だけ
+for place in "" KoekaePhone.app/Frameworks/; do
+  FRAMEWORK=.build/test/Build/Products/Release-iphonesimulator/${place}voicevox_onnxruntime.framework
+  echo "== $FRAMEWORK"; { codesign -dv "$FRAMEWORK" 2>&1 | head -8; codesign --verify --strict "$FRAMEWORK" && echo "署名は合っている"; } || true
+done
 wait "$STARTING"
 RESULT=0
 # 止まった試験は、途中で打ち切って次へ進む
-LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 300)
-TEST_RUNNER_WAITS=1 run "待つ場合" test-without-building -only-testing:KoekaeUITests/PhoneTests/test2TranslatesForeignVideos "${LIMIT[@]}" || true
-xcrun simctl uninstall "$PHONE" io.github.boxpistols.koekae
-run "画面" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || RESULT=1
+LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 480)
+run "画面" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || {
+  RESULT=1
+  # 確認中だけ: 待たない場合と比べる
+  for file in "$OUT"/[0-9f]*.png; do mv "$file" "$OUT/first-${file##*/}"; done
+  xcrun simctl uninstall "$PHONE" io.github.boxpistols.koekae || true
+  TEST_RUNNER_NOWAIT=1 run "画面（待たない）" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || true
+}
 run "部品" test-without-building -only-testing:KoekaePhoneTests "${LIMIT[@]}" || RESULT=1
 exit $RESULT

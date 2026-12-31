@@ -65,9 +65,9 @@ import UIKit
         let board = UIPasteboard.general, seen = "seenCopy"
         guard board.changeCount != UserDefaults.standard.integer(forKey: seen) else { return }
         UserDefaults.standard.set(board.changeCount, forKey: seen)
-        let isLink = await withCheckedContinuation { done in
-            board.detectPatterns(for: [.probableWebURL]) { done.resume(returning: (try? $0.get())?.isEmpty == false) }
-        }
+        // コピー元によって、URLとして入っていることも、ただの文字として入っていることもある
+        var isLink = board.hasURLs
+        if !isLink { isLink = (try? await board.detectedPatterns(for: [\.probableWebURL]))?.isEmpty == false }
         copied = isLink ? .link : .nothing
     }
 

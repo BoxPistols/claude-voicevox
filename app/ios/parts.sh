@@ -2,8 +2,8 @@
 # 声を作るのに使う部品を取り寄せ、アプリに入れる場所へ置く。すでにあるものは取り寄せない。
 set -euo pipefail
 cd "$(dirname "$0")/VoiceKit"
-mkdir -p .build Frameworks
-TEMP=$(mktemp -d .build/parts.XXXXXX)
+mkdir -p Frameworks
+TEMP=$(mktemp -d)
 trap 'rm -rf "$TEMP"' EXIT
 
 # get 場所 SHA-256   GitHubから取り寄せ、配布されているものと同じかを確かめる
@@ -40,5 +40,9 @@ for path in sys.argv[1:]:
     values["CFBundleIdentifier"] = "jp.hiroshiba.voicevox.voicevox-onnxruntime"
     with open(path, "wb") as file: plistlib.dump(values, file)
 PY
+  # 署名した後に書き換えられていて、そのままではiOSが読み込みを止めるので、署名し直す。iPhoneに入れるときは、Xcodeがもう一度、自分の署名を付ける
+  for framework in "$TEMP/$RUNTIME"/*/*.framework; do
+    codesign --force --sign - "$framework" 2>"$TEMP/codesign.log" || { cat "$TEMP/codesign.log" >&2; exit 1; }
+  done
   mv "$TEMP/$RUNTIME" Frameworks/
 fi
