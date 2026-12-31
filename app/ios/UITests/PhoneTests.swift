@@ -9,7 +9,21 @@ import XCTest
     /// 読んでいる文
     private var line: XCUIElement { app.buttons["line"] }
 
-    override func setUp() async throws { continueAfterFailure = false }
+    override func setUp() async throws {
+        continueAfterFailure = false
+        if environment["WAITS"] == nil { _ = Self.withoutWaiting }
+    }
+
+    /// XCTestは、操作のたびにアプリが静かになるのを待つ。動画の再生中は静かにならず、1回に何分もかかるので、待たないようにする。
+    /// 公開されていない仕組みなので、名前が変わったときは、待つ動きに戻るだけになる
+    private static let withoutWaiting: Void = {
+        let skip: @convention(block) (AnyObject, Bool, Bool) -> Void = { _, _, _ in }
+        for name in ["waitForQuiescenceIncludingAnimationsIdle:", "waitForQuiescenceIncludingAnimationsIdle:isPreEvent:"] {
+            guard let method = class_getInstanceMethod(NSClassFromString("XCUIApplicationProcess"), NSSelectorFromString(name)) else { continue }
+            method_setImplementation(method, imp_implementationWithBlock(skip))
+            print("待たない: \(name)")
+        }
+    }()
 
     private func shoot(_ name: String) {
         guard let folder = environment["SHOTS"] else { return }

@@ -39,14 +39,19 @@ run() {
   set +e
   xcodebuild "$@" -project Koekae.xcodeproj -scheme KoekaePhone -configuration Release -derivedDataPath .build/test \
     -destination "id=$PHONE" ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES HOME_PAGE=http://127.0.0.1:8765/ 2>&1 |
-    tee -a "$OUT/xcodebuild.log" | grep -E "error:|warning: .*\.swift|^Test Case .*(passed|failed|skipped)|^声づくり|Executed|\*\* "
+    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "error:|warning: .*\.swift|^Test Case .*(passed|failed|skipped)|^声づくり|待たない|Executed|\*\* |^ +t = "
   result=${PIPESTATUS[0]}
   set -e
   return "$result"
 }
 run "組み立て" build-for-testing -showBuildTimingSummary
+grep -A40 "Build Timing Summary" "$OUT/xcodebuild.log" || true
 wait "$STARTING"
 RESULT=0
-run "画面" test-without-building -only-testing:KoekaeUITests || RESULT=1
-run "部品" test-without-building -only-testing:KoekaePhoneTests || RESULT=1
+# 止まった試験は、途中で打ち切って次へ進む
+LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 300)
+TEST_RUNNER_WAITS=1 run "待つ場合" test-without-building -only-testing:KoekaeUITests/PhoneTests/test2TranslatesForeignVideos "${LIMIT[@]}" || true
+xcrun simctl uninstall "$PHONE" io.github.boxpistols.koekae
+run "画面" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || RESULT=1
+run "部品" test-without-building -only-testing:KoekaePhoneTests "${LIMIT[@]}" || RESULT=1
 exit $RESULT
