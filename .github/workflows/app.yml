@@ -33,11 +33,11 @@ jobs:
           run() { perl -e 'alarm shift; exec @ARGV' "$1" xcrun xctest -XCTest "$2" "$B" >"/tmp/$3.log" 2>&1; echo "exit $?" >>"/tmp/$3.log"; }
           run 60 DubKitTests.CaptionTrackTests,DubKitTests.DubSessionTests,DubKitTests.ReadingsTests,DubKitTests.ScriptTests kit &
           run 60 DubKitTests.NetworkTests net &
-          run 200 DubPlayerTests.PlayerTests player &
-          sleep 45
-          for p in $(pgrep -x xctest); do echo "== sample $p"; sample $p 2 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -90; done
+          run 240 DubPlayerTests.PlayerTests player &
+          run 120 DubPlayerTests.Experiment experiment &
           wait
-          for f in kit net player; do echo "==== $f"; cat /tmp/$f.log; done
+          for f in experiment kit net player; do echo "==== $f"; cat /tmp/$f.log; done
+          find /tmp/ios/Build/Products -maxdepth 2 2>/dev/null | head
           ! grep -L "^exit 0" /tmp/kit.log /tmp/net.log /tmp/player.log | grep .
       - name: iPhone向けにも共通部分を組み立てられるか
         if: always()

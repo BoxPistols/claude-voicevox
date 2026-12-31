@@ -9,7 +9,7 @@ YouTubeのページをアプリの中に開き、元の音を消して、選ん�
 | 海外の動画 | 字幕をDeepLで話し言葉に訳したもの。キーが無ければYouTubeの自動翻訳 |
 | 日本語の自動吹き替えが付いた動画 | 吹き替えは使わず、元の言語の字幕から訳したもの |
 
-動画のファイルを作って聴く場合は、ターミナルで使う[vv yt](youtube.md)があります。
+音声ファイルに保存するときと、iPhoneで聴くときは、ターミナルの[vv yt](youtube.md)を使います。
 
 ## 入れ方
 
@@ -111,7 +111,7 @@ Macと同じく、自分のiPhoneに入れるアプリの中でYouTubeのペー�
 | 声を作る部分 | 未着手。iPhone用の[VOICEVOX CORE](https://github.com/VOICEVOX/voicevox_core)を組み込めば、Mac無しでも動く見込み。速さは実機で測る必要がある |
 | 画面 | 未着手 |
 
-- YouTubeアプリの「共有」から、見ている動画をこのアプリで開く
+- YouTubeアプリの「共有」から、見ている動画を開けるようにする
 - iPhoneに入れるには、MacのXcodeが要る。無料のApple Accountで入れたアプリは[7日で使えなくなり](https://developer.apple.com/support/compare-memberships/)、入れ直しが要る
 
 ## 仕組み
@@ -131,3 +131,6 @@ app/Tests/StandIn       VOICEVOX・DeepL・動画のページの身代わり。�
 ```bash
 swift test --package-path app
 ```
+
+試験は、身代わりのページを相手に行います。
+YouTubeの利用規約が自動化された手段でのアクセスを制限しているため、本物のページは自動では試していません。

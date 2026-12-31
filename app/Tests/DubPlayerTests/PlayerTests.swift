@@ -6,7 +6,7 @@ import XCTest
 @testable import DubPlayer
 
 /// 音を出さずに、時間だけが進む声。
-@MainActor private final class SilentOutput: VoiceOutput {
+@MainActor final class SilentOutput: VoiceOutput {
     private(set) var count = 0
     private var length = 0.0, played = 0.0, startedAt: Double?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -45,6 +45,7 @@ import XCTest
     private lazy var defaults = UserDefaults(suiteName: suite)!
 
     override func setUp() async throws {
+        NSApplication.shared.setActivationPolicy(.accessory) // 窓を出せるようにする
         server = try StandIn()
         stage = WebStage(home: server.address)
         window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 1000, height: 640), styleMask: [.titled], backing: .buffered, defer: false)

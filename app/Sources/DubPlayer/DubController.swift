@@ -231,11 +231,12 @@ import Foundation
                 status = .waiting
                 return
             }
+            if state.isAdvert { return await waitForAdvert() }
             let since = waitingSince ?? Date()
             waitingSince = since
             if Date().timeIntervalSince(since) < DubController.patience {
                 // 準備の間に元の音が漏れないよう、先に消しておく
-                if !state.isAdvert { await stage.takeOver() }
+                await stage.takeOver()
                 status = .loading
             } else {
                 await stage.release()
@@ -248,11 +249,15 @@ import Foundation
         if givenUp == video.id, case .failed(let problem) = status, case .openEngine(let kind) = problem.remedy,
            await engine(kind).isRunning() { givenUp = nil }
         guard givenUp != video.id, let state else { return }
-        if state.isAdvert { // 広告が終わってから始める
-            status = .running(.advert)
-            return
-        }
+        if state.isAdvert { return await waitForAdvert() }
         await dub(video, from: state)
+    }
+
+    /// 広告は元の音のまま流し、終わってから始める。
+    private func waitForAdvert() async {
+        waitingSince = nil
+        await stage.release()
+        status = .running(.advert)
     }
 
     private func dub(_ video: Video, from beginning: VideoState) async {
