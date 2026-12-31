@@ -6,23 +6,27 @@ set -euo pipefail
 OUT=$(mkdir -p "$1" && cd "$1" && pwd)
 cd "$(dirname "$0")"
 
-./dictionary.sh
+./parts.sh
 python3 ../Tests/StandIn/server.py 8765 >/dev/null 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
 until curl -sf http://127.0.0.1:8765/version >/dev/null; do sleep 0.2; done
 export TEST_RUNNER_STANDIN=http://127.0.0.1:8765 TEST_RUNNER_SHOTS=$OUT
 
-# いちばん新しいiOSの、ふつうの大きさのiPhoneで動かす。先に消して、初めて入れたときと同じにする
+# ふつうの大きさのiPhoneのうち、いちばん新しいiOSのもので動かす。先に消して、初めて入れたときと同じにする
 PHONE=$(xcrun simctl list devices available -j | python3 -c '
 import json, re, sys
-def rank(name): return next((n for n, form in enumerate((r"iPhone \d+", r"iPhone \d+ Pro")) if re.fullmatch(form, name)), 2)
-systems = [([int(n) for n in re.findall(r"\d+", system.split("iOS-")[1])], [d for d in devices if d["name"].startswith("iPhone")])
-           for system, devices in json.load(sys.stdin)["devices"].items() if "iOS-" in system]
-version, phones = max((row for row in systems if row[1]), key=lambda row: row[0])
-phone = min(phones, key=lambda d: rank(d["name"]))
-print("iOS", ".".join(map(str, version)), "の", phone["name"], "（ほかに", ", ".join(d["name"] for d in phones if d != phone), "）", file=sys.stderr)
-print(phone["udid"])')
+phones = [([int(n) for n in re.findall(r"\d+", system.split("iOS-")[1])], phone["name"], phone["udid"])
+          for system, devices in json.load(sys.stdin)["devices"].items() if "iOS-" in system
+          for phone in devices if phone["name"].startswith("iPhone")]
+def fitness(phone):
+    version, name, _ = phone
+    plain, pro = (re.fullmatch(form, name) is not None for form in (r"iPhone \d+", r"iPhone \d+ Pro"))
+    return plain or pro, version, plain
+version, name, udid = max(phones, key=fitness)
+print("使えるiPhone:", ", ".join(f"{name} ({version[0]}.{version[1]})" for version, name, _ in sorted(phones)), file=sys.stderr)
+print("動かすもの:", name, "iOS", ".".join(map(str, version)), file=sys.stderr)
+print(udid)')
 xcrun simctl shutdown "$PHONE" 2>/dev/null || true
 xcrun simctl erase "$PHONE"
 # 起動には1分以上かかるので、組み立てと同時に進める
@@ -40,7 +44,7 @@ run() {
   set -e
   return "$result"
 }
-run "組み立て" build-for-testing
+run "組み立て" build-for-testing -showBuildTimingSummary
 wait "$STARTING"
 RESULT=0
 run "画面" test-without-building -only-testing:KoekaeUITests || RESULT=1

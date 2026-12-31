@@ -8,9 +8,9 @@ final class DeviceVoiceTests: XCTestCase {
     private func voices() async throws -> URL {
         #if canImport(Combine)
         let store = await VoiceStore()
-        let isReady = await store.download(VoicePack.containing(.standard)!)
-        XCTAssertTrue(isReady, "\(String(describing: await store.problem))")
-        return store.folder
+        let isReady = await store.download(VoicePack.containing(.standard)!), problem = await store.problem
+        XCTAssertTrue(isReady, "\(String(describing: problem))")
+        return await store.folder
         #else
         return URL(fileURLWithPath: ProcessInfo.processInfo.environment["VOICES"]!)
         #endif

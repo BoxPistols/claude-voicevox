@@ -88,7 +88,7 @@ teams() {
   "$(sed 's|^|  TEAM=|; s|$| ./app/ios/install.sh|' <<<"$TEAM")"
 
 # --- 組み立てて、入れる ---
-./dictionary.sh
+./parts.sh
 build() {
   xcodebuild build -quiet -project Koekae.xcodeproj -scheme KoekaePhone -configuration Release -derivedDataPath .build/xcode \
     -destination "platform=iOS,id=$PHONE" -allowProvisioningUpdates -allowProvisioningDeviceRegistration \

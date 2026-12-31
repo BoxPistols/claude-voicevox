@@ -48,5 +48,5 @@ jobs:
           shopt -s nullglob
           for f in *.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; rm "${f%.png}.jpg"; done
           grep -A400 "時間切れ\|が開かない\|error:" xcodebuild.log | head -3000 || true
-          grep -nE "Resolve|Fetching|Creating working|Resolved|note: Using|Copy .*xcframework|CreateUniversalBinary|Build description" xcodebuild.log | head -60 || true
+          grep -A45 "Build Timing Summary" xcodebuild.log || true
           du -sh ../app/ios/.build/device/Build/Products/Release-iphoneos/KoekaePhone.app ../app/ios/.build/device/Build/Products/Release-iphoneos/KoekaePhone.app/* || true
