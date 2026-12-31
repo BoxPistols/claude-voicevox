@@ -99,7 +99,10 @@ final class DubSessionTests: XCTestCase {
 
     /// 3秒ごとに1文。声の長さはまちまち
     private func evenScript(_ n: Int = 20) -> [Passage] {
-        script((0..<n).map { ("文\($0)" + String(repeating: "あ", count: 8 + ($0 * 7) % 12), Double($0) * 3, Double($0) * 3 + 3) })
+        script((0..<n).map { i -> (String, Double, Double) in
+            let text = "文\(i)" + String(repeating: "あ", count: 8 + (i * 7) % 12), start = Double(i) * 3
+            return (text, start, start + 3)
+        })
     }
 
     func testReadsEveryLineInOrderAndKeepsThePictureTogether() async {
@@ -250,6 +253,17 @@ final class DubSessionTests: XCTestCase {
         XCTAssertEqual(output.spoken.count, 20)
         XCTAssertLessThan(worst, 1.5)
         XCTAssertLessThan(Double(stage.changes) / clock, 1.5, "1秒あたりの、速さを変えた回数")
+    }
+
+    func testSpeedIsRightAfterJumpingBack() async {
+        make(script([("長い", 0, 2), ("次", 2, 5), ("最後", 5, 8)]), speak: { text in
+            let length = text == "長い" ? 20.0 : 2.0
+            return Data("\(length) \(text)".utf8)
+        })
+        await session.begin()
+        await play(60) { output.spoken.count == 2 }
+        XCTAssertEqual(stage.appSeeks, [2], "進みすぎた映像を、次の文の始まりへ戻す")
+        XCTAssertEqual(stage.rate, 1.5, accuracy: 0.05)
     }
 
     func testStartsThePictureAgainWhenItIsStuck() async {

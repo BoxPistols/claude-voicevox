@@ -305,7 +305,7 @@ public final class DubSession {
         speaking = (line, line.start...slotEnd(of: line, length: length), length)
         current = id
         phase = .speaking
-        await follow(video.time, speaking!)
+        await follow(position, speaking!)
         await letGo()
         return min(0.1, length)
     }
@@ -353,7 +353,9 @@ public final class DubSession {
 
     private func seek(to time: Double) async {
         soughtAt = now()
-        await stage.seek(to: max(0, time))
+        position = max(0, time)
+        moved = (position, now())
+        await stage.seek(to: position)
     }
 
     private func letGo() async {
@@ -418,7 +420,7 @@ public final class DubSession {
     }
 
     /// これより長く映像が進まなければ、止まってしまったとみなす (秒)
-    private static let stuck = 2.0
+    private static let stuck = 3.0
     /// これより長く話していなければ、話の無い場面とみなす (秒)
     private static let silence = 1.2
     /// 読んでいる間の映像の速さの上限

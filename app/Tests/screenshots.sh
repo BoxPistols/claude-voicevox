@@ -29,3 +29,12 @@ shoot script "/watch?v=japanese001" 14 -panel 台本
 shoot voice "/watch?v=japanese001" 14 -panel 声
 shoot nocaptions "/watch?v=nocaptions1" 8
 shoot off "/watch?v=japanese001" 8 -isOn NO
+shoot wide "/watch?v=english0001" 12 -showsPanel NO
+shoot noengine "/watch?v=japanese001" 10 -voicevoxAddress http://127.0.0.1:9
+# 切り分け
+shoot offsound "/watch?v=japanese001&sound=1" 8 -isOn NO
+for n in "" "&sound=1"; do
+  open -a Safari "http://127.0.0.1:8765/watch?v=japanese001$n"; sleep 9
+  screencapture -x "$OUT/safari${n:+sound}.png"
+done
+system_profiler SPAudioDataType | head -40

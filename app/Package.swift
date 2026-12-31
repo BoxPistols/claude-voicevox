@@ -7,7 +7,7 @@ var targets: [Target] = [
     .target(name: "DubKit"),
     .testTarget(name: "DubKitTests", dependencies: ["DubKit", "StandIn"]),
     // VOICEVOX・DeepL・動画のページの身代わり。テストでは外部と通信しない
-    .target(name: "StandIn", path: "Tests/StandIn", exclude: ["server.py", "watch.html", "video.mp4", "parts.mp4"]),
+    .target(name: "StandIn", path: "Tests/StandIn", exclude: ["server.py", "watch.html", "video.mp4", "parts.mp4", "parts-audio.mp4"]),
 ]
 
 #if os(macOS)
