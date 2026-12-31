@@ -35,6 +35,8 @@ public struct Video: Equatable, Decodable, Sendable {
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.preferences.isElementFullscreenEnabled = true
+        // ほかの窓に隠れている間も止めない。既定では、macOS 15で映像が止まる
+        configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.userContentController.addUserScript(WKUserScript(
             source: String(decoding: PackageResources.page_js, as: UTF8.self),
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))

@@ -160,12 +160,16 @@ import XCTest
         open("japanese001")
         await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
         await stage.takeOver()
+        _ = try await script("video.loop = true")
         window.orderOut(nil)
-        let before = await stage.state()?.time ?? 0
-        try await Task.sleep(nanoseconds: 3_000_000_000)
-        let state = await stage.state()
-        XCTAssertEqual(state?.isPaused, false)
-        XCTAssertGreaterThan((state?.time ?? 0) - before, 2)
+        // 「HIDDEN=600 swift test --filter testKeepsPlayingBehindOtherWindows」で、長く隠した場合を試せる
+        for second in stride(from: 3, through: Int(ProcessInfo.processInfo.environment["HIDDEN"] ?? "3")!, by: 3) {
+            let before = await stage.state()?.time ?? 0
+            try await Task.sleep(nanoseconds: 3_000_000_000)
+            let state = await stage.state(), moved = (state?.time ?? 0) - before
+            XCTAssertEqual(state?.isPaused, false, "\(second)秒")
+            XCTAssertGreaterThan(moved < 0 ? moved + 40 : moved, 2, "\(second)秒")
+        }
     }
 
     // MARK: 全体
@@ -267,8 +271,7 @@ import XCTest
         try await wait(20, "広告が終わる") { try await script("window.advertWasMuted !== undefined") as? Bool == true }
         let muted = try await script("window.advertWasMuted") as? Bool
         XCTAssertEqual(muted, false, "広告の音は消さない")
-        await wait(20, "広告の後に読む") { controller.status == .running(.speaking) }
-        XCTAssertEqual(controller.title, "広告から始まる動画")
+        await wait(20, "広告の後に読む") { controller.title == "広告から始まる動画" && controller.status == .running(.speaking) }
         _ = try await script("history.back()")
         await wait(20, "戻った動画を読む") { controller.title == "Reactの新しいコンパイラーを試す" && controller.status == .running(.speaking) }
     }

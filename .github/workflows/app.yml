@@ -28,7 +28,7 @@ jobs:
       - run: swift build --build-tests --package-path app
       - run: swift test --skip-build --parallel --num-workers 3 --package-path app
       - name: iPhone向けにも共通部分を組み立てられるか
-        if: always()
+        if: ${{ !cancelled() }}
         working-directory: app
         run: xcodebuild build -quiet -scheme DubPlayer -destination 'generic/platform=iOS' -derivedDataPath /tmp/ios CODE_SIGNING_ALLOWED=NO
 
@@ -46,14 +46,14 @@ jobs:
       - run: ./app/install.sh build
       - run: ./app/Tests/screenshots.sh screenshots
       - name: 画面をログにも出す
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           for f in screenshots/*.png; do
             case $(basename "$f") in script.png|voice.png) set -- -s formatOptions 85;; *) set -- -Z 1500 -s formatOptions 55;; esac
             sips "$@" -s format jpeg "$f" --out /tmp/shot.jpg >/dev/null
             echo "BEGIN $(basename "$f" .png)"; base64 -b 4000 -i /tmp/shot.jpg; echo "END"
           done
-      - if: always()
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: screenshots-${{ matrix.runner }}

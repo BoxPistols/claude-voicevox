@@ -67,7 +67,7 @@ import Foundation
     /// 読めなかった動画。別の動画を開くか、もう一度試すまで触らない
     private var givenUp: String?
     private var opened: Set<EngineKind> = []
-    private var activity: NSObjectProtocol?
+    private var activity: (token: NSObjectProtocol, options: ProcessInfo.ActivityOptions)?
     /// 動画のページで、動画の情報が届くのを待ち始めた時刻
     private var waitingSince: Date?
     static var patience = 10.0
@@ -290,6 +290,7 @@ import Foundation
             if case .failed(let problem) = session.phase { throw problem }
             self.session = nil // 別の動画へ移った
             clear()
+            status = .loading
         } catch {
             guard !Task.isCancelled else { return }
             session = nil
@@ -364,18 +365,22 @@ import Foundation
         return passages
     }
 
-    // MARK: 記録と、Macが眠らないようにする処理
+    // MARK: 記録と、Macに止められないようにする処理
 
+    /// 動画を開いている間は、窓が隠れても処理を遅らされないようにする。遅れると、次の動画の元の音が漏れる。
+    /// 再生中は、画面が消えるのも防ぐ。
     private func statusChanged(from old: Status) {
         guard status != old else { return }
         journal.note("\(status)")
-        let isPlaying = isPlaying
-        if isPlaying, activity == nil {
-            // 再生中に画面が消えたり、裏に回った間に処理を遅らされたりしないようにする
-            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "動画の再生")
-        } else if !isPlaying, let running = activity {
-            ProcessInfo.processInfo.endActivity(running)
-            activity = nil
+        var options: ProcessInfo.ActivityOptions?
+        if isPlaying {
+            options = [.userInitiated, .idleDisplaySleepDisabled]
+        } else if status != .off, status != .waiting {
+            options = .userInitiatedAllowingIdleSystemSleep
         }
+        guard options != activity?.options else { return }
+        let previous = activity
+        activity = options.map { (token: ProcessInfo.processInfo.beginActivity(options: $0, reason: "動画の再生"), options: $0) }
+        if let previous { ProcessInfo.processInfo.endActivity(previous.token) }
     }
 }

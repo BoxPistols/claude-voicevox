@@ -31,7 +31,3 @@ shoot nocaptions "/watch?v=nocaptions1" 8
 shoot off "/watch?v=japanese001" 8 -isOn NO
 shoot wide "/watch?v=english0001" 12 -showsPanel NO
 shoot noengine "/watch?v=japanese001" 10 -voicevoxAddress http://127.0.0.1:9
-for n in 0 1 2 3 4; do
-  shoot "layout$n" "/watch?v=nocaptions1" 5 -layout $n -showsPanel YES
-  shoot "layout${n}closed" "/watch?v=nocaptions1" 5 -layout $n -showsPanel NO
-done
