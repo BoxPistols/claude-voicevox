@@ -11,11 +11,7 @@ enum DeepLKey {
 
     /// 使えるキーかを確かめてから登録する。
     static func save(_ text: String) async throws {
-        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard key.range(of: "^[A-Za-z0-9:_-]{10,}$", options: .regularExpression) != nil else {
-            throw Problem("DeepLのAPIキーの形ではありません。前後の文字まで選んでいないか確かめてください")
-        }
-        _ = try await DeepL(key: key).usage()
+        let key = try await DeepL.checkedKey(text)
         // 引数で渡すと、動いている間はほかのプログラムからも見えるため、標準入力で渡す
         let command = "add-generic-password -U -a \"\(NSUserName())\" -s vv-deepl -w \"\(key)\"\n"
         guard await security(["-i"], input: command) != nil, await read() == key else {

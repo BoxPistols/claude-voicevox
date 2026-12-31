@@ -91,8 +91,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/v2/usage":
             return self.key_ok() and self.reply({"character_count": 1200, "character_limit": 500000})
         if url.path == "/api/timedtext":
-            # 本物と同じく、potが無いと中身が空になる
-            if "pot" not in query:
+            # 本物と同じく、印 (exp=xpe) のある動画では、potが無いと中身が空になる
+            if "exp" in query and "pot" not in query:
                 return self.reply(b"")
             return self.reply(captions("ja" if query.get("tlang") == "ja" else query.get("lang", "ja")))
         if url.path in ("/", "/watch", "/results"):

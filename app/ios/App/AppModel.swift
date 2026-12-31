@@ -1,0 +1,113 @@
+import AVFoundation
+import Combine
+import DeviceVoice
+import DubKit
+import DubPlayer
+import UIKit
+
+/// 画面をまたいで使うもの。
+@MainActor final class AppModel: ObservableObject {
+    enum Sheet: Identifiable {
+        case voice, script, address, settings, translation
+        var id: Self { self }
+    }
+
+    @Published var sheet: Sheet?
+    /// 声のデータがまだ無いときに出す、最初の画面
+    @Published var isWelcoming: Bool
+
+    let stage: WebStage
+    let store: VoiceStore
+    let controller: DubController
+    private let maker: DeviceVoice
+    /// 選んだ声。データが届いてから、実際に切り替える
+    private var wanted: Voice?
+    private var wasPlaying = false
+    private var watching: Set<AnyCancellable> = []
+
+    init() {
+        store = VoiceStore()
+        maker = DeviceVoice(folder: store.folder)
+        // 動作確認では、身代わりのページを指定して組み立てる
+        let home = Bundle.main.object(forInfoDictionaryKey: "HomePage") as? String ?? ""
+        stage = WebStage(home: URL(string: home) ?? URL(string: "https://m.youtube.com/")!)
+        controller = DubController(stage: stage, maker: maker)
+        isWelcoming = store.stored.isEmpty
+
+        stage.openOutside = { UIApplication.shared.open($0) }
+        controller.deepLKey = { DeepLKey.read() }
+        stage.openHome()
+        controller.start()
+        watch()
+    }
+
+    /// 「koekae:動画のURL」で呼ばれたとき。共有やショートカットから、動画をここで開ける
+    func open(link: URL) {
+        guard let video = VideoLink(appLink: link) else { return }
+        open(video)
+    }
+
+    func open(_ video: VideoLink) {
+        sheet = nil
+        controller.isOn = true
+        stage.open(video)
+    }
+
+    // MARK: 声
+
+    /// 声を選ぶ。データが無ければ、取得してから切り替える。
+    func choose(_ voice: Voice) {
+        guard let pack = VoicePack.containing(voice) else { return }
+        wanted = voice
+        Task {
+            let isReady = await store.download(pack)
+            guard wanted == voice else { return } // 待つ間に、別の声を選んだ
+            wanted = nil
+            guard isReady else { return }
+            await controller.loadVoices()
+            controller.voice = voice
+            // 声のデータが無くて止まっていた動画を始める
+            if case .failed(let problem) = controller.status, problem.remedy == .chooseVoice { controller.retry() }
+        }
+    }
+
+    // MARK: iPhoneの都合で止めるとき
+
+    private func watch() {
+        let center = NotificationCenter.default
+        center.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.interrupted($0) }.store(in: &watching)
+        center.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.routeChanged($0) }.store(in: &watching)
+        center.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.controller.setPlaying(false) }.store(in: &watching)
+        center.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+            .sink { [weak self] _ in Task { await self?.maker.rest() } }.store(in: &watching)
+        // 読んでいる間と、声のデータを取得している間は、画面が自動で消えないようにする
+        controller.$status.combineLatest(store.$downloads).receive(on: DispatchQueue.main)
+            .sink { [weak self] _, downloads in
+                UIApplication.shared.isIdleTimerDisabled = self?.controller.isPlaying == true || !downloads.isEmpty
+            }
+            .store(in: &watching)
+    }
+
+    /// 着信やアラームの間は止める。
+    private func interrupted(_ notification: Notification) {
+        func value(_ key: String) -> UInt { notification.userInfo?[key] as? UInt ?? 0 }
+        switch AVAudioSession.InterruptionType(rawValue: value(AVAudioSessionInterruptionTypeKey)) {
+        case .began?:
+            wasPlaying = controller.isPlaying
+            controller.setPlaying(false)
+        case .ended?:
+            let options = AVAudioSession.InterruptionOptions(rawValue: value(AVAudioSessionInterruptionOptionKey))
+            if wasPlaying, options.contains(.shouldResume) { controller.setPlaying(true) }
+        default: break
+        }
+    }
+
+    /// イヤホンが外れたら止める。
+    private func routeChanged(_ notification: Notification) {
+        let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+        if AVAudioSession.RouteChangeReason(rawValue: reason) == .oldDeviceUnavailable { controller.setPlaying(false) }
+    }
+}

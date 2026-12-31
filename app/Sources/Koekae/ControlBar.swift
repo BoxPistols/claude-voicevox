@@ -75,40 +75,18 @@ private struct StatusLine: View {
     @AppStorage("settingsTab") private var settingsTab = SettingsTab.translation
 
     var body: some View {
-        switch controller.status {
-        case .off: quiet("元の音声で再生します")
-        case .waiting: quiet("動画を開くと、この声で読みます")
-        case .startingEngine(let kind): busy("\(kind.name)を起動しています")
-        case .loading: busy("字幕を読み込んでいます")
-        case .running(let phase): running(phase)
-        case .failed(let problem): failed(problem)
-        }
-    }
-
-    @ViewBuilder private func running(_ phase: DubSession.Phase) -> some View {
-        switch phase {
-        case .translating: busy("訳しています")
-        case .synthesizing: busy("声を作っています")
-        case .speaking: Text(currentText).lineLimit(2).textSelection(.enabled)
-        case .silent: quiet("話していない場面です")
-        case .paused: quiet("一時停止しています")
-        case .advert: quiet("広告の間は、元の音声で流します")
-        case .finished: quiet("最後まで読みました")
-        case .failed(let problem): failed(problem)
-        }
-    }
-
-    private var currentText: String {
-        guard let id = controller.current, let lines = controller.script[id.passage].lines else { return "" }
-        return lines[id.index].text
-    }
-
-    private func quiet(_ text: String) -> some View { Text(text).foregroundStyle(.secondary) }
-
-    private func busy(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            quiet(text)
+        switch controller.message {
+        case .note(let text):
+            Text(text).foregroundStyle(.secondary)
+        case .busy(let text):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(text).foregroundStyle(.secondary)
+            }
+        case .line(let text):
+            Text(text).lineLimit(2).textSelection(.enabled)
+        case .problem(let problem):
+            failed(problem)
         }
     }
 

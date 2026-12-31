@@ -2,7 +2,7 @@ import DubKit
 import DubPlayer
 import SwiftUI
 
-enum SettingsTab: String { case translation, readings, engines }
+enum SettingsTab: String { case translation, readings, engines, display }
 
 struct SettingsView: View {
     @ObservedObject var controller: DubController
@@ -13,6 +13,7 @@ struct SettingsView: View {
             TranslationSettings().tabItem { Label("翻訳", systemImage: "character.bubble") }.tag(SettingsTab.translation)
             ReadingSettings(controller: controller).tabItem { Label("読み方", systemImage: "textformat") }.tag(SettingsTab.readings)
             EngineSettings(controller: controller).tabItem { Label("声のアプリ", systemImage: "waveform") }.tag(SettingsTab.engines)
+            DisplaySettings().tabItem { Label("表示", systemImage: "circle.lefthalf.filled") }.tag(SettingsTab.display)
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 420)
@@ -177,5 +178,26 @@ private struct EngineSettings: View {
                 }
             }
         }
+    }
+}
+
+/// 画面の明るさ。
+private struct DisplaySettings: View {
+    @AppStorage(Appearance.key) private var appearance = Appearance.automatic
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("明るさ", selection: $appearance) {
+                    ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text("YouTubeの画面も合わせるには、YouTubeのメニューの「デザイン」で「デバイスのテーマを使用する」を選びます。")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onChange(of: appearance) { _, new in new.apply() }
     }
 }

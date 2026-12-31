@@ -21,9 +21,17 @@ final class ReadingsTests: XCTestCase {
     }
 
     func testVoiceNamesAndPitch() {
-        XCTAssertEqual(Voice.standard.credit, "VOICEVOX:里石ユカ")
+        XCTAssertEqual(Voice.standard.credit, "VOICEVOX:里石ユカ（つぼみ）", "規約で決められた表記")
+        XCTAssertEqual(Voice(engine: .voicevox, styleID: 3, speaker: "ずんだもん", style: "ノーマル").credit, "VOICEVOX:ずんだもん")
         XCTAssertEqual(Voice.standard.pitch, 221)
         XCTAssertEqual(Voice(engine: .voicevox, styleID: 3, speaker: "ずんだもん", style: "ノーマル").pitch, 401)
         XCTAssertNil(Voice(engine: .aivis, styleID: 3, speaker: "x", style: "ノーマル").pitch)
+    }
+
+    func testVoicesAreListedFromTheLowest() {
+        let voices = [(3, "ずんだもん"), (11, "玄野武宏"), (13, "青山龍星"), (126, "里石ユカ"), (22, "ささやく声")]
+            .map { Voice(engine: .voicevox, styleID: $0.0, speaker: $0.1, style: "ノーマル") }
+        XCTAssertEqual(VoiceGroup.byPitch(voices).map { [$0.id] + $0.voices.map(\.speaker) },
+                       [["低い声", "青山龍星", "玄野武宏"], ["中くらいの声", "里石ユカ"], ["高い声", "ずんだもん"], ["高さを測っていない声", "ささやく声"]])
     }
 }

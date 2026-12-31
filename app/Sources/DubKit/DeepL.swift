@@ -23,6 +23,16 @@ public struct DeepL: Sendable {
         self.retryDelay = retryDelay
     }
 
+    /// 貼り付けた文字からキーを取り出し、使えることを確かめる。
+    public static func checkedKey(_ text: String) async throws -> String {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key.range(of: "^[A-Za-z0-9:_-]{10,}$", options: .regularExpression) != nil else {
+            throw Problem("DeepLのAPIキーの形ではありません。前後の文字まで選んでいないか確かめてください")
+        }
+        _ = try await DeepL(key: key).usage()
+        return key
+    }
+
     /// 訳し方の指示が変わったら、保存した訳を使わないための目印
     public static var version: String { style.joined() }
 

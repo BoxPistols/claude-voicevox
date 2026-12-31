@@ -1,6 +1,12 @@
+#if os(iOS)
+import UIKit
+#else
 import AppKit
+#endif
 import DubKit
+#if canImport(StandIn)
 import StandIn
+#endif
 import WebKit
 import XCTest
 @testable import DubPlayer
@@ -31,11 +37,15 @@ import XCTest
     var hasFinished: Bool { position >= length }
 }
 
-/// 本物のWebKitで、身代わりのページを相手に確かめる。
+/// 本物のWebKitで、身代わりのページを相手に確かめる。iPhoneでも同じ試験を通す (ios/)
 @MainActor final class PlayerTests: XCTestCase {
     private var server: StandIn!
     private var stage: WebStage!
+    #if os(iOS)
+    private var window: UIWindow!
+    #else
     private var window: NSWindow!
+    #endif
     private var output: SilentOutput!
     private var controller: DubController!
     private var folder: URL!
@@ -47,10 +57,17 @@ import XCTest
     override func setUp() async throws {
         server = try StandIn()
         stage = WebStage(home: server.address)
+        #if os(iOS)
+        window = UIWindow(windowScene: UIApplication.shared.connectedScenes.first as! UIWindowScene)
+        window.rootViewController = UIViewController()
+        window.rootViewController!.view = stage.webView
+        window.isHidden = false
+        #else
         window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 1000, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = stage.webView
         window.orderFrontRegardless()
+        #endif
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         output = SilentOutput()
     }
@@ -58,7 +75,12 @@ import XCTest
     override func tearDown() async throws {
         controller?.isOn = false
         stage.webView.stopLoading()
+        #if os(iOS)
+        window.isHidden = true
+        window = nil
+        #else
         window.close()
+        #endif
         server.stop()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
@@ -110,8 +132,8 @@ import XCTest
         XCTAssertGreaterThan(cues[0].words.count, 3)
         let japanese = await stage.captions(of: "dubbed00001", track: "a.en", translatedTo: "ja")
         XCTAssertTrue(japanese?.text.contains("今日は") == true)
-        let shown = try await script("document.querySelector('.ytp-subtitles-button').getAttribute('aria-pressed')") as? String
-        XCTAssertEqual(shown, "false", "字幕の表示は元に戻す")
+        let isShown = try await script("document.getElementById('movie_player').isSubtitlesOn()") as? Bool
+        XCTAssertEqual(isShown, false, "字幕の表示は元に戻す")
     }
 
     func testMovesThePlayerAndGivesItBack() async throws {
@@ -142,7 +164,11 @@ import XCTest
         await stage.release()
         let volume = try await script("video.muted ? 0 : video.volume") as? Double
         rate = try await script("video.playbackRate") as? Double
+        #if os(iOS)
+        XCTAssertEqual(volume, 1, "iPhoneでは、ページから大きさを変えられない")
+        #else
         XCTAssertEqual(volume, 0.6)
+        #endif
         XCTAssertEqual(rate, 1)
     }
 
@@ -178,6 +204,7 @@ import XCTest
         XCTAssertEqual(heard, 0, "元の音が聞こえた時間 (ミリ秒)")
     }
 
+    #if os(macOS)
     func testKeepsPlayingBehindOtherWindows() async throws {
         open("japanese001")
         await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
@@ -193,6 +220,7 @@ import XCTest
             XCTAssertGreaterThan(moved < 0 ? moved + 40 : moved, 2, "\(second)秒")
         }
     }
+    #endif
 
     // MARK: 全体
 
@@ -221,6 +249,7 @@ import XCTest
         XCTAssertTrue(spoken.contains("まず、エヌピーエムでパッケージを追加します。"), "読み方を直してから渡す: \(spoken)")
     }
 
+    #if os(macOS)
     func testKeepsReadingBehindOtherWindows() async throws {
         makeController()
         open("japanese001")
@@ -229,6 +258,7 @@ import XCTest
         await wait(40, "隠れたまま読み終わる") { controller.status == .running(.finished) }
         XCTAssertEqual(output.count, 8)
     }
+    #endif
 
     func testTranslatesAForeignVideo() async throws {
         deepLKey = "secret:fx"
@@ -393,7 +423,7 @@ import XCTest
         let audio = try await VoiceEngine(.voicevox, address: server.address).speak("音の確認", voice: .standard, speed: 1, tuning: Tuning())
         let output = AudioOutput()
         let length: Double
-        do { length = try output.start(audio) } catch { throw XCTSkip("このMacには音の出力先が無い") }
+        do { length = try output.start(audio) } catch { throw XCTSkip("音の出力先が無い") }
         XCTAssertEqual(length, 0.64, accuracy: 0.1)
         try await Task.sleep(nanoseconds: 200_000_000)
         output.pause()

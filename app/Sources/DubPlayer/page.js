@@ -14,18 +14,25 @@
   const details = () => player()?.getPlayerResponse?.()
   const captionTracks = () => details()?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []
 
+  const isPhone = /iPhone/.test(navigator.userAgent)
+
   // 開いている動画。広告の間はプレーヤーが広告の情報を返すことがあるため、アドレスを先に見る
+  let opened = null
   const videoID = () => {
     if (!video()) return null
     const { pathname, searchParams } = new URL(location.href)
-    if (pathname === '/watch') return searchParams.get('v')
-    if (pathname.startsWith('/shorts/')) return pathname.split('/')[2]
-    return details()?.videoDetails?.videoId ?? null // 小さい画面で見続けているとき
+    if (pathname === '/watch') return (opened = searchParams.get('v'))
+    if (pathname.startsWith('/shorts/')) return (opened = pathname.split('/')[2])
+    const id = details()?.videoDetails?.videoId ?? null // 小さい画面で見続けているとき
+    // 携帯向けの一覧では、選んでいない動画の試し再生が勝手に始まる。開いた動画だけを対象にする
+    return isPhone && id !== opened ? null : id
   }
 
   // MARK: 字幕
 
-  // 字幕の取得には、プレーヤーが動画ごとに作る印 (pot) が要る。
+  // 字幕の取得には、プレーヤーが動画ごとに作る印 (pot) が要ることが多い。要る動画は、字幕のアドレスで分かる
+  const needsPermit = (url) => url.searchParams.getAll('exp').some((value) => /xp[ev]/.test(value))
+
   // プレーヤーが字幕を取りに行ったときのアドレスを、ブラウザの通信の記録から見つける
   const requests = new Map()
   const remember = (address) => {
@@ -41,18 +48,26 @@
   const ownRequest = async (id) => {
     if (requests.has(id)) return requests.get(id)
     // 字幕がオフのときは、少しの間だけオンにしてプレーヤーに取りに行かせ、元に戻す
-    const button = player()?.querySelector('.ytp-subtitles-button')
-    const isOn = () => button?.getAttribute('aria-pressed') === 'true'
-    const toggle = () => (player()?.toggleSubtitles ? player().toggleSubtitles() : button.click())
+    const button = player()?.querySelector('.ytp-subtitles-button') // 携帯向けのページには無い
+    const isOn = () => (button ? button.getAttribute('aria-pressed') === 'true' : player()?.isSubtitlesOn?.())
+    const toggle = () => (player()?.toggleSubtitles ? player().toggleSubtitles() : button?.click())
+    const choose = (track) => player()?.setOption?.('captions', 'track', track)
     const setting = 'yt-player-sticky-caption' // 字幕を出すかどうかを、YouTubeが覚えておく場所
     const before = localStorage.getItem(setting)
-    const turnedOn = button && !isOn()
+    const turnedOn = !isOn()
     if (turnedOn) toggle()
+    let hasChosen = false
     for (let n = 0; n < 60 && !requests.has(id) && videoID() === id; n += 1) {
       await sleep(100)
       player()?.getAudioTrack?.()?.captionTracks?.forEach((track) => remember(track.url))
+      if (n === 20 && turnedOn && !requests.has(id)) { // オンにしても取りに行かないときは、字幕を名指しで頼む
+        hasChosen = true
+        player()?.loadModule?.('captions')
+        choose({ languageCode: captionTracks()[0]?.languageCode })
+      }
     }
-    if (turnedOn && isOn()) {
+    if (hasChosen) choose({})
+    if (turnedOn && isOn() !== false) {
       toggle()
       if (before === null) localStorage.removeItem(setting)
       else localStorage.setItem(setting, before)
@@ -63,18 +78,27 @@
   // どの字幕かを決める項目。プレーヤーが選んでいる字幕と違うことがあるので、写さない
   const trackKeys = ['v', 'lang', 'kind', 'name', 'tlang', 'variant', 'fmt']
 
+  // noteは、うまくいかないときに原因を調べるための記録
   const captions = async (id, trackID, translateTo) => {
     const track = captionTracks().find((candidate) => candidate.vssId === trackID)
-    if (!track || videoID() !== id) return { status: 0, text: '' }
+    if (!track || videoID() !== id) return { status: 0, text: '', note: '字幕が見つからない' }
     const url = new URL(track.baseUrl, location.href)
+    url.searchParams.set('fmt', 'json3')
+    if (translateTo) url.searchParams.set('tlang', translateTo)
+    const read = async (note) => {
+      const answer = await fetch(url)
+      return { status: answer.status, text: await answer.text(), note }
+    }
+    if (!needsPermit(url)) {
+      const answer = await read('印なし')
+      if (answer.text) return answer
+    }
     const request = await ownRequest(id)
     request?.searchParams.forEach((value, key) => {
       if (!trackKeys.includes(key) && !url.searchParams.has(key)) url.searchParams.set(key, value)
     })
-    url.searchParams.set('fmt', 'json3')
-    if (translateTo) url.searchParams.set('tlang', translateTo)
-    const answer = await fetch(url)
-    return { status: answer.status, text: await answer.text() }
+    const parts = ['toggleSubtitles', 'isSubtitlesOn', 'loadModule', 'setOption'].filter((name) => player()?.[name])
+    return read(request ? '印あり' : `印が見つからない ${location.host} ${parts}`)
   }
 
   // 自動で吹き替えられた動画の、元の言語。音声が1つだけの動画では分からない
@@ -95,15 +119,20 @@
 
   // 完全に消音すると、窓が隠れたときにmacOS 15が映像を止める。聞こえない大きさにして避ける
   const QUIET = 0.0001
+  // iPhoneでは、ページから大きさを変えられない。変えた直後だけ変わったように見えて、すぐ元に戻る。消音なら効く
+  const isLocked = (element) => CSS.supports('selector(:volume-locked)') && element.matches(':volume-locked')
   let hushedAt = 0
   const hush = (element) => {
-    if (element.volume > QUIET) {
+    const mustMute = isLocked(element)
+    if (!mustMute && element.volume > QUIET) {
       taken.volume = element.volume // YouTubeは動画ごとに大きさを変える。元に戻すときは最後の値にする
       element.volume = QUIET
       hushedAt = performance.now()
     }
-    const isStillLoud = element.volume > QUIET // iPhoneでは大きさを変えられない
-    if (element.muted !== isStillLoud) element.muted = isStillLoud
+    if (element.muted !== mustMute) {
+      element.muted = mustMute
+      hushedAt = performance.now()
+    }
   }
   const unhush = (element) => {
     element.muted = false

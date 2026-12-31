@@ -32,7 +32,7 @@ final class NetworkTests: XCTestCase {
         do {
             _ = try await VoiceEngine(.voicevox, address: server.address).speak("読めない文", voice: .standard, speed: 1, tuning: Tuning())
             XCTFail("エラーになるはず")
-        } catch { XCTAssertTrue(error is EngineRejected, "その文だけ飛ばせる") }
+        } catch { XCTAssertTrue(error is Unreadable, "その文だけ飛ばせる") }
         let stopped = VoiceEngine(.aivis, address: URL(string: "http://127.0.0.1:9")!)
         let running = await stopped.isRunning()
         XCTAssertFalse(running)

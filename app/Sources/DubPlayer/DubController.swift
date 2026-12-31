@@ -48,7 +48,7 @@ import Foundation
 
     public static let speeds = 0.8...2.0
 
-    // MARK: Macの仕組みを使うもの
+    // MARK: 端末の仕組みを使うもの
 
     /// 声のアプリを開く。入っていなければfalse
     public var openEngine: (EngineKind) -> Bool = { _ in false }
@@ -57,6 +57,7 @@ import Foundation
 
     public let journal = Journal()
     private let stage: WebStage
+    private let maker: VoiceMaker?
     private let output: VoiceOutput
     private let sampleOutput: VoiceOutput
     private let defaults: UserDefaults
@@ -73,10 +74,14 @@ import Foundation
     /// 動画のページで、動画の情報が届くのを待ち始めた時刻
     private var waitingSince: Date?
     static var patience = 10.0
+    /// 声を作る速さ。読む速さに間に合っているかを、記録で確かめられるようにする
+    private var made = (lines: 0, letters: 0, seconds: 0.0)
 
-    public init(stage: WebStage, output: VoiceOutput? = nil, sampleOutput: VoiceOutput? = nil,
+    /// makerを渡さなければ、VOICEVOXかAivisSpeechのアプリに声を作ってもらう。
+    public init(stage: WebStage, maker: VoiceMaker? = nil, output: VoiceOutput? = nil, sampleOutput: VoiceOutput? = nil,
                 defaults: UserDefaults = .standard, cacheFolder: URL? = nil) {
         self.stage = stage
+        self.maker = maker
         self.output = output ?? AudioOutput()
         self.sampleOutput = sampleOutput ?? AudioOutput()
         self.defaults = defaults
@@ -95,7 +100,10 @@ import Foundation
 
     /// 画面ができたら呼ぶ。
     public func start() {
-        Task { await loadVoices() }
+        Task {
+            await loadVoices()
+            await engine(voice.engine).warmUp(voice)
+        }
         switched()
     }
 
@@ -120,10 +128,8 @@ import Foundation
         return ![.paused, .finished].contains(phase)
     }
 
-    public func togglePlaying() {
-        let play = !isPlaying
-        Task { await session?.setPlaying(play) }
-    }
+    public func togglePlaying() { setPlaying(!isPlaying) }
+    public func setPlaying(_ playing: Bool) { Task { await session?.setPlaying(playing) } }
 
     public func changeSpeed(by step: Double) {
         let new = ((speed + step) * 10).rounded() / 10
@@ -172,11 +178,11 @@ import Foundation
 
     public func loadVoices() async {
         var found: [Voice] = []
-        for kind in EngineKind.allCases { found += (try? await engine(kind).voices()) ?? [] }
+        for kind in maker == nil ? EngineKind.allCases : [.voicevox] { found += (try? await engine(kind).voices()) ?? [] }
         if !found.isEmpty { voices = found }
     }
 
-    private func engine(_ kind: EngineKind) -> VoiceEngine { VoiceEngine(kind, address: address(of: kind)) }
+    private func engine(_ kind: EngineKind) -> VoiceMaker { maker ?? VoiceEngine(kind, address: address(of: kind)) }
 
     /// 声のアプリの版が古いと、選んである声が入っていないことがある。
     private func checkVoice() async throws {
@@ -184,15 +190,23 @@ import Foundation
         func isMissing() -> Bool { voices.contains { $0.engine == voice.engine } && !voices.contains { $0.id == voice.id } }
         guard isMissing() else { return }
         await loadVoices()
-        if isMissing() {
-            let app = voice.engine.name
-            throw Problem("今の\(app)に「\(voice.name)」が入っていません。\(app)を新しくするか、別の声を選んでください", .chooseVoice)
-        }
+        if isMissing() { throw engine(voice.engine).missing(voice) }
     }
 
     private func speaker() -> (String) async throws -> Data {
         let engine = engine(voice.engine), voice = voice, speed = speed, tuning = tuning, words = Readings(custom: readings)
-        return { try await engine.speak(words.apply(to: $0), voice: voice, speed: speed, tuning: tuning) }
+        return { [weak self] text in
+            let started = Date()
+            let audio = try await engine.speak(words.apply(to: text), voice: voice, speed: speed, tuning: tuning)
+            await self?.noteSpeed(of: text, Date().timeIntervalSince(started))
+            return audio
+        }
+    }
+
+    private func noteSpeed(of text: String, _ seconds: Double) {
+        made = (made.lines + 1, made.letters + text.count, made.seconds + seconds)
+        guard [1, 10].contains(made.lines) || made.lines % 50 == 0 else { return }
+        journal.note("声 \(made.lines)文 \(made.letters)文字 → \(String(format: "%.1f", made.seconds))秒で作成")
     }
 
     /// 声や話し方が変わった。読んでいる途中なら今の文を読み直し、そうでなければ短い文で聴かせる。
@@ -287,7 +301,7 @@ import Foundation
         do {
             if !video.isPlayable { throw Problem("再生できない動画です。ページの案内を見てください", .retry) }
             if video.isLive { throw Problem("ライブ配信は読めません。録画に字幕が付くと読めます") }
-            try await wake(engine(voice.engine))
+            try await wake(voice.engine)
             try await checkVoice()
             let (passages, translate) = try await prepareScript(of: video)
             try Task.checkCancellation()
@@ -322,14 +336,15 @@ import Foundation
     }
 
     /// 声のアプリが動いていなければ、開いて準備ができるまで待つ。
-    private func wake(_ engine: VoiceEngine) async throws {
+    private func wake(_ kind: EngineKind) async throws {
+        let engine = engine(kind)
         if await engine.isRunning() {
-            if !voices.contains(where: { $0.engine == engine.kind }) { await loadVoices() }
+            if !voices.contains(where: { $0.engine == kind }) { await loadVoices() }
             return
         }
-        let problem = Problem("\(engine.kind.name)が起動していません", .openEngine(engine.kind))
-        guard opened.insert(engine.kind).inserted, openEngine(engine.kind) else { throw problem }
-        status = .startingEngine(engine.kind)
+        let problem = engine.notRunning
+        guard opened.insert(kind).inserted, openEngine(kind) else { throw problem }
+        status = .startingEngine(kind)
         await stage.setPlaying(false)
         for _ in 0..<60 {
             try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -374,11 +389,13 @@ import Foundation
     private func loadCaptions(of video: Video, _ choice: CaptionChoice) async throws -> [Passage] {
         let file = await stage.captions(of: video.id, track: choice.track.id,
                                         translatedTo: choice.route == .youTubeTranslation ? "ja" : nil)
-        journal.note("字幕 \(video.tracks.map(\.id)) → \(choice.track.id) \(choice.route) HTTP \(file?.status ?? -1) \(file?.text.utf8.count ?? 0)バイト")
+        journal.note("字幕 \(video.tracks.map(\.id)) → \(choice.track.id) \(choice.route) HTTP \(file?.status ?? -1) \(file?.text.utf8.count ?? 0)バイト \(file?.note ?? "")")
         if file?.status == 429 {
             throw Problem("YouTubeの自動翻訳が混み合っています。DeepLでも訳せます", .openTranslationSettings)
         }
-        guard let file, file.status == 200, !file.text.isEmpty else { throw Problem("字幕を読み込めませんでした", .retry) }
+        guard let file, file.status == 200, !file.text.isEmpty else {
+            throw Problem("字幕を読み込めませんでした。動画の字幕を一度表示させてから、もう一度試してください", .retry)
+        }
         let cues = try parseCaptions(json3: Data(file.text.utf8))
         let passages = choice.route == .deepL ? foreignScript(from: cues) : japaneseScript(from: cues)
         journal.note("字幕の区切り \(cues.count) → 段落 \(passages.count)")
@@ -388,12 +405,18 @@ import Foundation
 
     // MARK: 記録と、Macに止められないようにする処理
 
-    /// 動画を開いている間は、窓が隠れても処理を遅らされないようにする。遅れると、次の動画の元の音が漏れる。
-    /// 再生中は、画面が消えるのも防ぐ。
     private func statusChanged(from old: Status) {
         guard status != old else { return }
         journal.note("\(status)")
         if status == .running(.speaking) { sampleProblem = nil } // 声は出ている
+        #if os(macOS)
+        keepAwake()
+        #endif
+    }
+
+    /// 動画を開いている間は、窓が隠れても処理を遅らされないようにする。遅れると、次の動画の元の音が漏れる。
+    /// 再生中は、画面が消えるのも防ぐ。
+    private func keepAwake() {
         var options: ProcessInfo.ActivityOptions?
         if isPlaying {
             options = [.userInitiated, .idleDisplaySleepDisabled]

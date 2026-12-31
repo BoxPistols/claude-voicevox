@@ -1,6 +1,9 @@
 import Combine
 import DubKit
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 import WebKit
 
 /// 開いている動画の情報。
@@ -34,21 +37,27 @@ public struct Video: Equatable, Decodable, Sendable {
         self.home = home
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = []
-        configuration.preferences.isElementFullscreenEnabled = true
         // ほかの窓に隠れている間も、ページの処理を遅らされないようにする
         configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.userContentController.addUserScript(WKUserScript(
             source: String(decoding: PackageResources.page_js, as: UTF8.self),
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
-        #if os(macOS)
         // 表示の仕組みはSafariと同じ。版の番号が無いと、古いブラウザとみなされて画面が崩れる
+        #if os(macOS)
         let safari = Bundle(path: "/Applications/Safari.app")?.infoDictionary?["CFBundleShortVersionString"] as? String
         configuration.applicationNameForUserAgent = "Version/\(safari ?? "18.0") Safari/605.1.15"
+        configuration.preferences.isElementFullscreenEnabled = true
+        let size = CGSize(width: 1024, height: 700)
         #else
+        configuration.applicationNameForUserAgent = "Version/\(UIDevice.current.systemVersion) Mobile/15E148 Safari/604.1"
         configuration.allowsInlineMediaPlayback = true
+        let size = CGSize(width: 390, height: 700)
         #endif
-        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 700), configuration: configuration)
+        webView = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: configuration)
         super.init()
+        #if os(iOS)
+        webView.isInspectable = true // うまく動かないときに、MacのSafariで調べられるようにする
+        #endif
         webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -63,6 +72,13 @@ public struct Video: Equatable, Decodable, Sendable {
     }
 
     public func openHome() { open(home) }
+
+    /// 動画のページを、最初のページと同じサイト (iPhoneではm.youtube.com) で開く。
+    public func open(_ link: VideoLink) {
+        var parts = URLComponents(url: link.url, resolvingAgainstBaseURL: false)!
+        (parts.scheme, parts.host, parts.port) = (home.scheme, home.host, home.port)
+        open(parts.url!)
+    }
 
     public func reload() {
         if loadingFailed || webView.url == nil { open(address ?? home) } else { webView.reload() }
@@ -79,6 +95,8 @@ public struct Video: Equatable, Decodable, Sendable {
     struct Captions: Decodable {
         var status: Int
         var text: String
+        /// どうやって取ったか
+        var note: String
     }
 
     func captions(of video: String, track: String, translatedTo language: String?) async -> Captions? {
@@ -108,7 +126,7 @@ public struct Video: Equatable, Decodable, Sendable {
 extension WebStage: WKNavigationDelegate, WKUIDelegate {
     /// YouTubeとログインの画面だけをこの中で開く。
     private func belongsHere(_ url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return url.scheme == "about" }
+        guard let host = url.host?.lowercased() else { return true } // about:blankなど
         // 概要欄のリンクは、YouTubeの案内ページを通って外へ出る
         if VideoLink.isYouTube(host: host) { return url.path != "/redirect" }
         return host == "youtu.be" || host == home.host || host == "accounts.google.com" || host == "consent.google.com"
@@ -116,9 +134,19 @@ extension WebStage: WKNavigationDelegate, WKUIDelegate {
 
     public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url, action.targetFrame?.isMainFrame == true else { return .allow }
-        if belongsHere(url) { return .allow }
-        openOutside(url)
-        return .cancel
+        // 「アプリで開く」はYouTubeアプリへ移るリンク (vnd.youtube:など)。開かずに、ここで見続ける
+        guard ["https", "http", "about"].contains(url.scheme?.lowercased()) else { return .cancel }
+        guard belongsHere(url) else {
+            openOutside(url)
+            return .cancel
+        }
+        #if os(iOS)
+        // そのまま許すと、YouTubeアプリが入っているiPhoneでは、リンクを押したときにそちらへ移る。
+        // 移らずに開くための値に名前は無く、WebKitは「許す」に2を足した数で受け取る
+        return WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow
+        #else
+        return .allow
+        #endif
     }
 
     /// 新しいタブで開くリンク

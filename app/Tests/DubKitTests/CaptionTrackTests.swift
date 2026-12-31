@@ -59,6 +59,27 @@ final class VideoLinkTests: XCTestCase {
         XCTAssertNil(VideoLink("https://youtu.be/abcdefghijk?t=abc")?.start)
     }
 
+    func testLinksForThisApp() {
+        let link = VideoLink("https://youtu.be/abcdefghijk?t=90")!
+        XCTAssertEqual(VideoLink(appLink: link.appLink), link)
+        // ブックマークからは、記号を置き換えた形で届く
+        XCTAssertEqual(VideoLink(appLink: URL(string: "koekae:https%3A%2F%2Fm.youtube.com%2Fwatch%3Fv%3Dabcdefghijk")!)?.id, "abcdefghijk")
+        XCTAssertNil(VideoLink(appLink: URL(string: "koekae:https://example.com/")!))
+    }
+
+    #if canImport(UniformTypeIdentifiers)
+    /// 共有されるものは、アプリによって違う
+    func testFindsTheVideoInWhatIsShared() async {
+        func found(_ item: NSItemProviderWriting) async -> String? { await VideoLink.first(in: [NSItemProvider(object: item)])?.id }
+        let url = await found(NSURL(string: "https://youtu.be/abcdefghijk?si=xyz")!)
+        XCTAssertEqual(url, "abcdefghijk")
+        let text = await found("Reactの新しい機能\nhttps://www.youtube.com/watch?v=abcdefghijk" as NSString)
+        XCTAssertEqual(text, "abcdefghijk")
+        let other = await found("動画ではない文章 https://example.com/" as NSString)
+        XCTAssertNil(other)
+    }
+    #endif
+
     func testAddressFieldOpensVideoOrSearches() {
         XCTAssertEqual(destination(for: "https://youtu.be/abcdefghijk")?.absoluteString, "https://www.youtube.com/watch?v=abcdefghijk")
         XCTAssertEqual(destination(for: "https://www.youtube.com/@channel")?.absoluteString, "https://www.youtube.com/@channel")

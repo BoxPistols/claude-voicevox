@@ -1,5 +1,6 @@
 .DS_Store
 *.wav
 config/config.json
-app/.build/
+.build/
+xcuserdata/
 __pycache__/

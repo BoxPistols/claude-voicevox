@@ -7,6 +7,7 @@
   body { margin: 0; font: 15px/1.7 system-ui, sans-serif; color: #1c1c1c; background: #fff }
   header { padding: 14px 24px; border-bottom: 1px solid #e3e3e3; font-weight: 600 }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; padding: 24px; max-width: 1280px }
+  @media (max-width: 700px) { main { grid-template-columns: minmax(0, 1fr); padding: 16px } }
   #movie_player { position: relative; background: #111; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9 }
   #movie_player video { width: 100%; height: 100%; display: block }
   #movie_player.ad-showing::after { content: '広告'; position: absolute; left: 12px; bottom: 12px; padding: 2px 10px; background: #ffd54f; border-radius: 4px }
@@ -25,6 +26,7 @@
     </div>
     <h1></h1>
     <p>字幕の取得、消音、速さの変更、広告の扱いを確かめるためのページです。</p>
+    <button id="share">共有</button>
   </div>
   <nav></nav>
 </main>
@@ -36,12 +38,14 @@
     dubbed00001: { title: '自動で吹き替えられた動画', tracks: ['a.ja', 'a.en'], original: 'en' },
     nocaptions1: { title: '字幕の無い動画', tracks: [] },
     advert00001: { title: '広告から始まる動画', tracks: ['a.ja'], advert: 1500 },
+    opencaption: { title: '印が要らない字幕の動画', tracks: ['a.ja'], isOpen: true },
     restricted1: { title: 'ログインが要る動画', tracks: [], locked: true },
   }
   const player = document.getElementById('movie_player')
   const video = player.querySelector('video')
   const button = player.querySelector('button')
-  let response = null
+  let response = null, hasSubtitles = false
+  if (/iPhone/.test(navigator.userAgent)) button.remove() // 携帯向けのページには、このボタンが無い
 
   document.querySelector('nav').innerHTML = Object.entries(VIDEOS)
     .map(([id, { title }]) => `<a href="/watch?v=${id}">${title}</a>`).join('')
@@ -59,12 +63,13 @@
     playVideo: () => video.play().catch(() => {}),
     pauseVideo: () => video.pause(),
     seekTo: (time) => { video.currentTime = time },
+    isSubtitlesOn: () => hasSubtitles,
     toggleSubtitles() {
-      const on = button.getAttribute('aria-pressed') !== 'true'
-      button.setAttribute('aria-pressed', on)
-      localStorage.setItem('yt-player-sticky-caption', on)
+      hasSubtitles = !hasSubtitles
+      button.setAttribute('aria-pressed', hasSubtitles)
+      localStorage.setItem('yt-player-sticky-caption', hasSubtitles)
       window.toggles = (window.toggles ?? 0) + 1
-      if (on) requestCaptions()
+      if (hasSubtitles) requestCaptions()
     },
   })
   button.onclick = () => player.toggleSubtitles()
@@ -73,7 +78,8 @@
   const load = () => {
     video.volume = 0.5 // YouTubeは、動画ごとに音の大きさをそろえる
     if (window.plain) { video.src = '/video.mp4'; return }
-    const source = new MediaSource()
+    video.disableRemotePlayback = true // iPhoneのManagedMediaSourceは、これが無いと始まらない
+    const source = new (window.MediaSource ?? ManagedMediaSource)()
     video.src = URL.createObjectURL(source)
     source.onsourceopen = async () => {
       const parts = [['/parts-video.mp4', 'video/mp4; codecs="avc1.4d401f"'], ['/parts-audio.mp4', 'audio/mp4; codecs="mp4a.40.2"']]
@@ -100,7 +106,8 @@
       videoDetails: { videoId: id, title: info.title },
       streamingData: { adaptiveFormats: [{ itag: 1 }, ...audioTracks] },
       captions: info.tracks.length ? { playerCaptionsTracklistRenderer: { captionTracks: info.tracks.map((vssId) => (
-        { vssId, languageCode: vssId.split('.').pop(), kind: 'asr', baseUrl: `/api/timedtext?v=${id}&lang=${vssId.split('.').pop()}&kind=asr` })) } } : undefined,
+        { vssId, languageCode: vssId.split('.').pop(), kind: 'asr',
+          baseUrl: `/api/timedtext?v=${id}&lang=${vssId.split('.').pop()}&kind=asr${info.isOpen ? '' : '&exp=xpe'}` })) } } : undefined,
     }
     if (info.locked) response = { playabilityStatus: { status: 'LOGIN_REQUIRED' } }
     document.querySelector('h1').textContent = info.title
@@ -120,6 +127,7 @@
     history.pushState(null, '', event.target.href)
     open()
   }
+  document.getElementById('share').onclick = () => navigator.share({ url: `https://youtu.be/${response.videoDetails.videoId}` })
   window.onpopstate = open
   open()
 </script>

@@ -8,6 +8,16 @@ public final class StandIn {
     public struct CouldNotStart: Error {}
 
     public let address: URL
+
+    #if os(iOS)
+    /// iPhoneの中では動かせないので、Macで動かしてあるものを使う。「TEST_RUNNER_STANDIN=http://127.0.0.1:8765」で伝える
+    public init() throws {
+        guard let address = ProcessInfo.processInfo.environment["STANDIN"].flatMap(URL.init(string:)) else { throw CouldNotStart() }
+        self.address = address
+    }
+
+    public func stop() {}
+    #else
     private let process = Process()
 
     public init() throws {
@@ -23,6 +33,7 @@ public final class StandIn {
     }
 
     public func stop() { process.terminate() }
+    #endif
 
     /// 受け取った要求の記録
     public func requests(_ path: String) async throws -> [[String: Any]] {

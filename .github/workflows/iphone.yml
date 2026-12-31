@@ -1,0 +1,49 @@
+name: iphone
+
+# 実行回数を抑えるため、プルリクエストでは1つの版だけで確かめる。ほかの版は、Actionsの画面から選んで動かす
+on:
+  push: # 確認中だけ
+    branches: [claude/bold-gauss-aibs1w]
+    paths: ["app/**", ".github/workflows/iphone.yml"]
+  pull_request:
+    paths: ["app/**", ".github/workflows/iphone.yml"]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 動かすMacの版
+        type: choice
+        options: [xcode-27, macos-latest, macos-15]
+
+concurrency:
+  group: iphone-${{ github.ref }}-${{ inputs.runner }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  iphone:
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      # 本物のYouTubeへは、アプリからもiPhoneの共有の画面からも、つながらないようにする
+      - run: echo "127.0.0.1 youtube.com www.youtube.com m.youtube.com youtu.be" | sudo tee -a /etc/hosts
+      - run: ./app/ios/test.sh screenshots
+      - name: 実機向けにも組み立てられるか
+        if: ${{ !cancelled() }}
+        run: >
+          xcodebuild build -quiet -project app/ios/Koekae.xcodeproj -scheme KoekaePhone -configuration Release
+          -destination generic/platform=iOS -derivedDataPath app/ios/.build/device CODE_SIGNING_ALLOWED=NO
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+      # 確認中だけ: 画面の写真と、失敗したときの記録をログに出す
+      - name: 確認用
+        if: ${{ !cancelled() }}
+        run: |
+          cd screenshots
+          for f in *.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; rm "${f%.png}.jpg"; done
+          grep -A400 "時間切れ\|が開かない\|error:" xcodebuild.log | head -3000 || true

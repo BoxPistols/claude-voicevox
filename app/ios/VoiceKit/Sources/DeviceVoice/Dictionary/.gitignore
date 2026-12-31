@@ -1,0 +1,3 @@
+# 辞書は app/ios/dictionary.sh が取り寄せる。リポジトリには置かない
+*
+!.gitignore

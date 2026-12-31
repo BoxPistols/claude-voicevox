@@ -29,12 +29,34 @@ public struct Voice: Codable, Hashable, Identifiable, Sendable {
     /// 「ノーマル」しか無い話者が多いため、そのときは名前だけにする
     public var name: String { ["ノーマル", "ふつう"].contains(style) ? speaker : "\(speaker)（\(style)）" }
     /// 録音を公開するときに書く表記。話し方の名前は付けない
-    public var credit: String { "\(engine.name):\(speaker)" }
+    public var credit: String { "\(engine.name):\(Voice.credits[speaker] ?? speaker)" }
+    /// 規約で決められた表記が、話者の名前と違うもの
+    private static let credits = [
+        "もち子さん": "もち子(cv 明日葉よもぎ)", "Voidoll": "Voidoll(CV:丹下桜)", "ユーレイちゃん": "ユーレイちゃん(CV:神崎零)",
+        "里石ユカ": "里石ユカ（つぼみ）",
+    ]
 
     /// 声の高さの中央値 (Hz)。測っていない声ではnil
     public var pitch: Int? { engine == .voicevox ? measuredPitch[styleID] : nil }
 
     public static let standard = Voice(engine: .voicevox, styleID: 126, speaker: "里石ユカ", style: "つぼみ")
+}
+
+/// 高さの近い声のまとまり。
+public struct VoiceGroup: Identifiable {
+    public var id: String
+    public var voices: [Voice]
+
+    /// 高い声が耳につらいときに選びやすいよう、低い声から並べる。
+    public static func byPitch(_ voices: [Voice]) -> [VoiceGroup] {
+        let sorted = voices.sorted { ($0.pitch ?? .max, $0.speaker) < ($1.pitch ?? .max, $1.speaker) }
+        return [
+            VoiceGroup(id: "低い声", voices: sorted.filter { $0.pitch ?? .max < 170 }),
+            VoiceGroup(id: "中くらいの声", voices: sorted.filter { (170..<270).contains($0.pitch ?? 0) }),
+            VoiceGroup(id: "高い声", voices: sorted.filter { (270..<Int.max).contains($0.pitch ?? 0) }),
+            VoiceGroup(id: "高さを測っていない声", voices: sorted.filter { $0.pitch == nil }),
+        ].filter { !$0.voices.isEmpty }
+    }
 }
 
 /// 声ごとの話し方の調整。
@@ -54,14 +76,42 @@ public struct Tuning: Codable, Equatable, Sendable {
     public static let pauseRange = 0.0...2.0
 }
 
+/// 声を作るもの。Macでは別に開いてあるアプリ、iPhoneではアプリに組み込んだ部品が受け持つ。
+public protocol VoiceMaker: Sendable {
+    func isRunning() async -> Bool
+    func voices() async throws -> [Voice]
+    /// 最初の1文が遅れないよう、声のデータを先に読み込む
+    func warmUp(_ voice: Voice) async
+    /// WAVを返す。その文だけ読めないときは、Unreadableを投げる
+    func speak(_ text: String, voice: Voice, speed: Double, tuning: Tuning) async throws -> Data
+
+    /// 動いていないときの案内
+    var notRunning: Problem { get }
+    /// その声が無いときの案内
+    func missing(_ voice: Voice) -> Problem
+}
+
+/// 読めなかった文。その文だけ飛ばして続ける。
+public struct Unreadable: Error {
+    /// 続けて読めないときの案内
+    public let problem: Problem
+    public init(_ problem: Problem) { self.problem = problem }
+}
+
 /// VOICEVOXかAivisSpeechに声を作ってもらう。
-public struct VoiceEngine: Sendable {
+public struct VoiceEngine: VoiceMaker {
     public let kind: EngineKind
     public let address: URL
 
     public init(_ kind: EngineKind, address: URL? = nil) {
         self.kind = kind
         self.address = address ?? kind.defaultAddress
+    }
+
+    public var notRunning: Problem { Problem("\(kind.name)が起動していません", .openEngine(kind)) }
+
+    public func missing(_ voice: Voice) -> Problem {
+        Problem("今の\(kind.name)に「\(voice.name)」が入っていません。\(kind.name)を新しくするか、別の声を選んでください", .chooseVoice)
     }
 
     public func isRunning() async -> Bool {
@@ -82,12 +132,10 @@ public struct VoiceEngine: Sendable {
         }
     }
 
-    /// 最初の1文が遅れないよう、声のデータを先に読み込んでもらう。
     public func warmUp(_ voice: Voice) async {
         _ = try? await send("POST", "initialize_speaker", ["speaker": "\(voice.styleID)", "skip_reinit": "true"], timeout: 60)
     }
 
-    /// WAVを返す。
     public func speak(_ text: String, voice: Voice, speed: Double, tuning: Tuning) async throws -> Data {
         let speaker = ["speaker": "\(voice.styleID)"]
         let query = try await send("POST", "audio_query", speaker.merging(["text": text]) { a, _ in a })
@@ -124,13 +172,9 @@ public struct VoiceEngine: Sendable {
             throw Problem("\(kind.name)に接続できません", .openEngine(kind))
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw EngineRejected(kind: kind, status: status) }
+        guard status == 200 else {
+            throw Unreadable(Problem("\(kind.name)で声を作れません。\(kind.name)を開き直すか、別の声を選んでください", .chooseVoice))
+        }
         return data
     }
-}
-
-/// エンジンが読めなかった文。その文だけ飛ばして続ける。
-struct EngineRejected: Error {
-    let kind: EngineKind
-    let status: Int
 }

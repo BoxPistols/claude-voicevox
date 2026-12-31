@@ -11,7 +11,10 @@ import SwiftUI
             MainView(model: model, stage: model.stage, controller: model.controller)
                 .frame(minWidth: 860, minHeight: 520)
                 .onOpenURL { model.open(link: $0) }
-                .onAppear { delegate.controller = model.controller }
+                .onAppear {
+                    delegate.controller = model.controller
+                    Appearance.applySaved()
+                }
         }
         .defaultSize(width: 1380, height: 840)
         .windowToolbarStyle(.unified(showsTitle: false))
@@ -61,10 +64,9 @@ import SwiftUI
 
     /// 「koekae:動画のURL」で呼ばれたとき。ブラウザのブックマークから、見ている動画をここで開ける
     func open(link: URL) {
-        let text = link.absoluteString.dropFirst("koekae:".count)
-        guard let video = VideoLink(String(text).removingPercentEncoding ?? "") ?? VideoLink(String(text)) else { return }
+        guard let video = VideoLink(appLink: link) else { return }
         controller.isOn = true
-        stage.open(video.url)
+        stage.open(video)
     }
 }
 

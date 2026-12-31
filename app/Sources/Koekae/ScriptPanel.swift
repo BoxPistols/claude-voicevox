@@ -7,20 +7,6 @@ struct ScriptPanel: View {
     @ObservedObject var controller: DubController
     @Local private var isBrowsing = false
 
-    private struct Row: Identifiable {
-        var id: LineID
-        var start: Double
-        var text: String
-        var isReady: Bool
-    }
-
-    private var rows: [Row] {
-        controller.script.flatMap { passage in
-            passage.lines?.map { Row(id: $0.id, start: $0.start, text: $0.text, isReady: true) }
-                ?? [Row(id: LineID(passage.id, 0), start: passage.start, text: passage.source ?? "", isReady: false)]
-        }
-    }
-
     private var selection: Binding<LineID?> {
         Binding { controller.current } set: { id in
             if let id, id != controller.current { controller.jump(to: id) }
@@ -42,9 +28,9 @@ struct ScriptPanel: View {
                         .padding(.vertical, 8)
                 }
                 ScrollViewReader { list in
-                    List(rows, selection: selection) { row in
+                    List(controller.rows, selection: selection) { row in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(clock(row.start))
+                            Text(row.clock)
                                 .font(.callout.monospacedDigit())
                                 .foregroundStyle(.secondary)
                                 .frame(minWidth: 38, alignment: .trailing)
@@ -62,10 +48,5 @@ struct ScriptPanel: View {
                 }
             }
         }
-    }
-
-    private func clock(_ seconds: Double) -> String {
-        let s = Int(seconds)
-        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 }

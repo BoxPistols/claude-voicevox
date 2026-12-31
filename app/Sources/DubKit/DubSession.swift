@@ -475,13 +475,11 @@ public final class DubSession {
             case .success(let data):
                 self.audio[line.id] = data
                 self.rejections = 0
-            case .failure(let error as EngineRejected):
+            case .failure(let error as Unreadable):
                 self.unreadable.insert(line.id)
                 self.rejections += 1
                 // 続けて読めないのは、文のせいではない
-                if self.rejections == 3 {
-                    await self.fail(Problem("\(error.kind.name)で声を作れません。\(error.kind.name)を開き直すか、別の声を選んでください", .chooseVoice))
-                }
+                if self.rejections == 3 { await self.fail(error.problem) }
             case .failure(let error):
                 await self.fail(error)
             }

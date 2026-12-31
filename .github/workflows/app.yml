@@ -1,53 +1,43 @@
 name: app
 
+# 実行回数を抑えるため、プルリクエストでは1つの版だけで確かめる。ほかの版は、Actionsの画面から選んで動かす
 on:
-  push:
-    branches: [main, "claude/**"]
-    paths: ["app/**", ".github/workflows/app.yml"]
+  push: # 確認中だけ
+    branches: [claude/bold-gauss-aibs1w]
+    paths: ["app/**", "!app/ios/**"]
   pull_request:
-    paths: ["app/**", ".github/workflows/app.yml"]
+    paths: ["app/**", "!app/ios/**", ".github/workflows/app.yml"]
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 動かすMacの版
+        type: choice
+        options: [macos-latest, macos-15, xcode-27]
 
 concurrency:
-  group: app-${{ github.ref }}
+  group: app-${{ github.ref }}-${{ inputs.runner }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-latest, xcode-27]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+  mac:
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && swift --version
       - run: swift build --build-tests --package-path app
       - run: swift test --skip-build --parallel --num-workers 3 --package-path app
-      - name: iPhone向けにも共通部分を組み立てられるか
-        if: ${{ !cancelled() }}
-        working-directory: app
-        run: xcodebuild build -quiet -scheme DubPlayer -destination 'generic/platform=iOS' -derivedDataPath /tmp/ios CODE_SIGNING_ALLOWED=NO
-
-  # Xcodeを入れていないMacと同じ条件で組み立て、身代わりのページで動かして画面を撮る
-  app:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-latest, xcode-27]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo xcode-select -s /Library/Developer/CommandLineTools && swift --version
-      - run: ./app/install.sh build
-      - run: ./app/Tests/screenshots.sh screenshots
+      # Xcodeを入れていないMacと同じ条件で組み立て、身代わりのページで動かして画面を撮る
+      - if: ${{ !cancelled() }}
+        run: sudo xcode-select -s /Library/Developer/CommandLineTools && rm -rf app/.build && ./app/install.sh build
+      - if: ${{ !cancelled() }}
+        run: ./app/Tests/screenshots.sh screenshots
       - run: ./app/Tests/install.sh
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots-${{ matrix.runner }}
+          name: screenshots
           path: screenshots

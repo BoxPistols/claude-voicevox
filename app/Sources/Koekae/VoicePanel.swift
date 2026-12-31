@@ -7,21 +7,8 @@ struct VoicePanel: View {
     @ObservedObject var controller: DubController
     @Local private var query = ""
 
-    private struct Group: Identifiable {
-        var id: String
-        var voices: [Voice]
-    }
-
-    /// 高い声が耳につらいときに選びやすいよう、低い声から並べる。
-    private var groups: [Group] {
-        let voices = controller.voices.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
-            .sorted { ($0.pitch ?? .max, $0.speaker) < ($1.pitch ?? .max, $1.speaker) }
-        return [
-            Group(id: "低い声", voices: voices.filter { $0.pitch ?? .max < 170 }),
-            Group(id: "中くらいの声", voices: voices.filter { (170..<270).contains($0.pitch ?? 0) }),
-            Group(id: "高い声", voices: voices.filter { (270..<Int.max).contains($0.pitch ?? 0) }),
-            Group(id: "高さを測っていない声", voices: voices.filter { $0.pitch == nil }),
-        ].filter { !$0.voices.isEmpty }
+    private var groups: [VoiceGroup] {
+        VoiceGroup.byPitch(controller.voices.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) })
     }
 
     private var selection: Binding<Voice.ID?> {

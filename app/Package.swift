@@ -11,7 +11,11 @@ var targets: [Target] = [
 ]
 
 #if os(macOS)
-products = [.executable(name: "Koekae", targets: ["Koekae"]), .library(name: "DubPlayer", targets: ["DubPlayer"])]
+products = [
+    .executable(name: "Koekae", targets: ["Koekae"]),
+    // iPhone版 (ios/) が使う
+    .library(name: "DubKit", targets: ["DubKit"]), .library(name: "DubPlayer", targets: ["DubPlayer"]),
+]
 targets += [
     // 動画のページと声の再生。WebKitとAVFoundationを使う。iPhone版でもそのまま使える
     .target(name: "DubPlayer", dependencies: ["DubKit"], resources: [.embedInCode("page.js")]),

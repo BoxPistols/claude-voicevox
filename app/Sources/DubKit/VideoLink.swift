@@ -34,6 +34,15 @@ public struct VideoLink: Equatable, Sendable {
         return parts.url!
     }
 
+    /// 声替えで開くためのURL。ブックマーク、共有、ショートカットから、動画を渡すのに使う
+    public var appLink: URL { URL(string: "koekae:" + url.absoluteString)! }
+
+    public init?(appLink: URL) {
+        let text = String(appLink.absoluteString.dropFirst("koekae:".count))
+        guard let link = VideoLink(text.removingPercentEncoding ?? "") ?? VideoLink(text) else { return nil }
+        self = link
+    }
+
     public static func isID(_ text: String) -> Bool {
         text.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil
     }

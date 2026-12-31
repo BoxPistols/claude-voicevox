@@ -8,14 +8,14 @@ import DubKit
 
     public init() {
         #if os(iOS)
-        // 消音スイッチが入っていても、画面を消しても鳴らす
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        // 消音スイッチが入っていても鳴らす。混ぜて鳴らす設定にしないと、動画のページの再生と止め合う
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .mixWithOthers)
         #endif
     }
 
     public func start(_ audio: Data) throws -> Double {
         let player = try AVAudioPlayer(data: audio)
-        guard player.play() else { throw Problem("音を鳴らせません。Macの音の出力先を確認してください", .retry) }
+        guard player.play() else { throw Problem("音を鳴らせません。\(AudioOutput.advice)", .retry) }
         self.player = player
         isPaused = false
         return player.duration
@@ -45,5 +45,19 @@ import DubKit
         return hasFinished ? player.duration : player.currentTime
     }
 
-    public var hasFinished: Bool { !isPaused && player?.isPlaying != true }
+    public var hasFinished: Bool {
+        guard !isPaused, let player else { return !isPaused }
+        #if os(iOS)
+        // 着信などで止められたときは、途中の位置が残る。読み終わったとはみなさない
+        return !player.isPlaying && player.currentTime == 0
+        #else
+        return !player.isPlaying
+        #endif
+    }
+
+    #if os(iOS)
+    private static let advice = "通話や、ほかのアプリの音が終わってから試してください"
+    #else
+    private static let advice = "Macの音の出力先を確認してください"
+    #endif
 }
