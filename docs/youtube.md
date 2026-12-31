@@ -36,7 +36,10 @@ DeepLのAPIキーを登録すると、日本語字幕の無い動画を訳して
 security add-generic-password -a "$USER" -s vv-deepl -w
 ```
 
-キーの入力を求められるので貼り付けます。登録し直すときは、末尾を`-U -w`にします。
+海外の動画を初めて聴く前に、1回だけ行います。キーは[DeepLのAPIキーの画面](https://www.deepl.com/your-account/keys)でコピーします。
+入力を2回求められるので、同じキーを貼り付けます。貼り付けても画面には何も表示されません。
+`security find-generic-password -s vv-deepl`で、キーを表示せずに登録の有無を確かめられます。
+登録し直すときは末尾を`-U -w`にし、消すときは`security delete-generic-password -s vv-deepl`を使います。
 
 ```bash
 vv yt "https://www.youtube.com/watch?v=..." --script
