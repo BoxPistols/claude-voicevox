@@ -32,7 +32,7 @@ struct SettingsSheet: View {
                 }
                 Section {
                     if let expiry = Expiry.text { LabeledContent("開ける期限", value: expiry) }
-                    Link("使い方", destination: URL(string: "https://github.com/BoxPistols/claude-voicevox/blob/main/docs/app.md")!)
+                    Link("使い方", destination: URL(string: "https://github.com/BoxPistols/claude-voicevox/blob/main/docs/iphone.md")!)
                     NavigationLink("クレジットと規約") { Credits(voice: controller.voice) }
                     Button(hasCopied ? "コピーしました" : "動作の記録をコピー") {
                         UIPasteboard.general.string = controller.journal.text

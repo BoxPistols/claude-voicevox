@@ -31,12 +31,13 @@ if [ ! -e Frameworks/$RUNTIME ]; then
   get VOICEVOX/onnxruntime-builder/releases/download/voicevox_onnxruntime-1.23.2/voicevox_onnxruntime-ios-xcframework-1.23.2.zip \
     c9c33b2653125441d6a2475194ed7971a908687c0d99d8944337b0ca85ea646d
   unzip -q "$TEMP/file" -d "$TEMP"
-  # 配布されているものは、識別名に「_」が入っている。iPhoneに入れるアプリでは使えない文字なので、そこだけ直す
+  # この版の識別名には「_」が入っていて、iPhoneに入れるアプリでは使えない。配布元が次の版のために決めた名前に直す
+  # https://github.com/VOICEVOX/onnxruntime-builder/blob/main/.github/actions/build-xcframework/action.yml
   python3 -I - "$TEMP/$RUNTIME"/*/*.framework/Info.plist <<'PY'
 import plistlib, sys
 for path in sys.argv[1:]:
     with open(path, "rb") as file: values = plistlib.load(file)
-    values["CFBundleIdentifier"] = values["CFBundleIdentifier"].replace("_", "-")
+    values["CFBundleIdentifier"] = "jp.hiroshiba.voicevox.voicevox-onnxruntime"
     with open(path, "wb") as file: plistlib.dump(values, file)
 PY
   mv "$TEMP/$RUNTIME" Frameworks/
