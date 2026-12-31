@@ -72,20 +72,41 @@ account="Xcodeに、自分のApple Accountを登録してください。無料�
 1. Xcodeを開き、メニューの「Xcode」→「Settings…」→「Apple Accounts」（古い版では「Accounts」）を開く
 2. 「＋」から「Apple Account」を選び、iPhoneで使っているApple Accountで入る
 3. もう一度、同じコマンドを実行する"
-# 登録したアカウントのチームは、Xcodeの設定に入っている。無ければ、前に作った証明書から読む
+# 「番号 名前」を1行ずつ出す。Xcodeの設定に、登録したアカウントのチームが入っている。無ければ、前に作った証明書から読む
 teams() {
-  defaults read com.apple.dt.Xcode 2>/dev/null | sed -nE 's/^ *teamID = "?([A-Z0-9]{10})"?;$/\1/p' | sort -u | grep . && return
+  python3 - 2>/dev/null <<'PY' | grep . && return
+import plistlib, subprocess
+def settings(name): return plistlib.loads(subprocess.run(["defaults", "export", name, "-"], capture_output=True).stdout or plistlib.dumps({}))
+def words(value):
+    if isinstance(value, str): return {value}
+    inside = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    return set().union(*map(words, inside))
+places = [settings("com.apple.dt.Xcode"), settings("com.apple.dt.xcodebuild")]
+# 登録を消したアカウントのチームも残っていることがあるので、今あるアカウントのものを優先する
+accounts = words(places[0].get("DVTDeveloperAccountManagerAppleIDLists"))
+teams = {}
+for place in places:
+    for key in ("IDEProvisioningTeamByIdentifier", "IDEProvisioningTeams"): # 後のほうは、Xcode 16.1までの置き場所
+        for account, items in place.get(key, {}).items():
+            for team in items:
+                teams[team["teamID"]] = account in accounts, team.get("teamName", "") + ("（無料）" if team.get("isFreeProvisioningTeam") else "")
+for number, (is_current, name) in teams.items():
+    if is_current or not any(now for now, _ in teams.values()): print(number, name)
+PY
   security find-certificate -a -c "Apple Development" -p 2>/dev/null | awk -v place="$TEMP/certificate" '/BEGIN/ { n++ } { print > (place n) }'
   for file in "$TEMP"/certificate*; do
     openssl x509 -in "$file" -noout -checkend 0 >/dev/null 2>&1 || continue
     openssl x509 -in "$file" -noout -subject -nameopt multiline | sed -n 's/^ *organizationalUnitName *= //p'
   done | sort -u
 }
-[ -n "${TEAM:-}" ] || TEAM=$(teams) || true
-[ -n "$TEAM" ] || stop "$account"
-[ "$(wc -l <<<"$TEAM")" -eq 1 ] || stop "Apple Accountのチームが複数あります。使う番号を選んで、次のように実行してください。" \
-  "無料で使うものは「Personal Team」です。番号と名前は、Xcodeの「Settings…」→「Apple Accounts」で確かめられます。" "" \
-  "$(sed 's|^|  TEAM=|; s|$| ./app/ios/install.sh|' <<<"$TEAM")"
+if [ -z "${TEAM:-}" ]; then
+  TEAMS=$(teams) || true
+  [ -n "$TEAMS" ] || stop "$account"
+  [ "$(wc -l <<<"$TEAMS")" -eq 1 ] || stop "Apple Accountのチームが複数あります。使うものを選んで、その下のコマンドを実行してください。" \
+    "個人で使うものは「Personal Team」です。会社のチームは使わないでください。" "" \
+    "$(while read -r number name; do printf '%s\n  TEAM=%s ./app/ios/install.sh\n' "${name:-$number}" "$number"; done <<<"$TEAMS")"
+  TEAM=${TEAMS%% *}
+fi
 
 # --- 組み立てて、入れる ---
 ./parts.sh
