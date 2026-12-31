@@ -40,7 +40,7 @@ final class ShareViewController: UIViewController {
         }
         if await openApp(video.appLink) { return finish() }
         UIPasteboard.general.url = video.url
-        message.text = "動画のURLをコピーしました。\n声替えを開き、右下のメニューの「コピーしたURLを開く」で貼り付けてください"
+        message.text = "動画のURLをコピーしました。\n声替えを開いて「ペースト」を押してください"
     }
 
     /// 共有の画面からアプリを開く正式な方法は、iPhoneには無い。

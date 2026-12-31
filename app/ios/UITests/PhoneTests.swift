@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// 入れてから使うまでを、身代わりのページで通す。
@@ -119,15 +120,27 @@ import XCTest
         shoot("12-shared")
     }
 
+    /// 動画のURLをコピーしてから開いたとき
+    func test4PastesCopiedLinks() {
+        UIPasteboard.general.string = "https://youtu.be/japanese001?si=abc"
+        app.launch()
+        let paste = app.buttons.matching(NSPredicate(format: "label IN {'ペースト', 'Paste'}")).firstMatch
+        expect(paste)
+        shoot("13-copied")
+        paste.tap()
+        expect(line, within: 60)
+        XCTAssertFalse(paste.exists, "貼り付けたら、ボタンは消える")
+    }
+
     /// 文字を大きくしているとき
-    func test4LargeText() {
+    func test5LargeText() {
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         app.launch()
         let video = app.webViews.links["Reactの新しいコンパイラーを試す"]
         expect(video, "isHittable == true")
-        shoot("13-large-home")
+        shoot("14-large-home")
         video.tap()
         expect(line, within: 60)
-        shoot("14-large-reading")
+        shoot("15-large-reading")
     }
 }

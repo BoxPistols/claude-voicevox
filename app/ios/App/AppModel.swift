@@ -15,6 +15,9 @@ import UIKit
     @Published var sheet: Sheet?
     /// 声のデータがまだ無いときに出す、最初の画面
     @Published var isWelcoming: Bool
+    /// コピーしてあるもの。URLらしければ、操作の欄に貼り付けるボタンを出す
+    @Published var copied = Copied.nothing
+    enum Copied { case nothing, link, notVideo }
 
     let stage: WebStage
     let store: VoiceStore
@@ -49,8 +52,29 @@ import UIKit
 
     func open(_ video: VideoLink) {
         sheet = nil
+        copied = .nothing
         controller.isOn = true
         stage.open(video)
+    }
+
+    // MARK: コピーしたURL
+
+    /// ほかのアプリでURLをコピーして戻ってきたかを調べる。
+    /// 中身を読むと許可を聞かれるので、利用者が貼り付けるまでは、URLらしいかどうかだけを見る
+    private func lookForLink() async {
+        let board = UIPasteboard.general, seen = "seenCopy"
+        guard board.changeCount != UserDefaults.standard.integer(forKey: seen) else { return }
+        UserDefaults.standard.set(board.changeCount, forKey: seen)
+        let isLink = await withCheckedContinuation { done in
+            board.detectPatterns(for: [.probableWebURL]) { done.resume(returning: (try? $0.get())?.isEmpty == false) }
+        }
+        copied = isLink ? .link : .nothing
+    }
+
+    func paste(_ providers: [NSItemProvider]) {
+        Task {
+            if let video = await VideoLink.first(in: providers) { open(video) } else { copied = .notVideo }
+        }
     }
 
     // MARK: 声
@@ -79,6 +103,8 @@ import UIKit
             .sink { [weak self] in self?.interrupted($0) }.store(in: &watching)
         center.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.routeChanged($0) }.store(in: &watching)
+        center.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in Task { await self?.lookForLink() } }.store(in: &watching)
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { [weak self] _ in self?.controller.setPlaying(false) }.store(in: &watching)
         center.publisher(for: UIApplication.didReceiveMemoryWarningNotification)

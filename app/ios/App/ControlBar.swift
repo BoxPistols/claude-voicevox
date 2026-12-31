@@ -1,6 +1,7 @@
 import DubKit
 import DubPlayer
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 画面の下の操作。動画を読んでいないときは1行だけにして、ページを広く見せる。
 struct ControlBar: View {
@@ -12,7 +13,8 @@ struct ControlBar: View {
     private var isReading: Bool { !controller.script.isEmpty }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 4) {
+            if model.copied != .nothing { pasting }
             if height == .compact { // 横向き
                 HStack(spacing: 12) {
                     summary
@@ -24,32 +26,39 @@ struct ControlBar: View {
                     more
                 }
             } else if isReading {
-                VStack(spacing: 4) {
-                    HStack(spacing: 12) {
-                        summary
-                        listening
-                    }
-                    HStack(spacing: 0) {
-                        voice
-                        moving
-                        speed
-                        more
-                    }
+                HStack(spacing: 12) {
+                    summary
+                    listening
+                }
+                HStack(spacing: 0) {
+                    voice
+                    moving
+                    speed
+                    more
                 }
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let notice = Expiry.notice { Label(notice, systemImage: "clock").font(.subheadline) }
-                    HStack(spacing: 12) {
-                        summary
-                        listening
-                        more
-                    }
+                if let notice = Expiry.notice { Label(notice, systemImage: "clock").font(.subheadline) }
+                HStack(spacing: 12) {
+                    summary
+                    listening
+                    more
                 }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    /// ほかのアプリでURLをコピーして戻ってきたとき
+    private var pasting: some View {
+        HStack(spacing: 8) {
+            Label(model.copied == .link ? "コピーしたURLを開く" : "YouTubeの動画ではありません", systemImage: "link")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // このボタンなら、貼り付けの許可を聞かれない
+            if model.copied == .link { PasteButton(supportedContentTypes: [.url, .plainText]) { model.paste($0) } }
+            IconButton(name: "閉じる", image: "xmark") { model.copied = .nothing }
+        }
     }
 
     /// 左側。読んでいないときは選んである声を、それ以外は今の様子を出す
