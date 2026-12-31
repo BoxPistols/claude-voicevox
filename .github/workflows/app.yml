@@ -25,9 +25,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && swift --version
-      - name: iPhone向けにも共通部分を組み立てられるか
-        working-directory: app
-        run: xcodebuild build -quiet -scheme DubPlayer -destination 'generic/platform=iOS' -derivedDataPath /tmp/ios CODE_SIGNING_ALLOWED=NO
       - run: swift build --build-tests --package-path app
       - name: 試験（止まる場所を調べる）
         timeout-minutes: 6
@@ -42,6 +39,10 @@ jobs:
           wait
           for f in kit net player; do echo "==== $f"; cat /tmp/$f.log; done
           ! grep -L "^exit 0" /tmp/kit.log /tmp/net.log /tmp/player.log | grep .
+      - name: iPhone向けにも共通部分を組み立てられるか
+        if: always()
+        working-directory: app
+        run: xcodebuild build -quiet -scheme DubPlayer -destination 'generic/platform=iOS' -derivedDataPath /tmp/ios CODE_SIGNING_ALLOWED=NO
 
   # Xcodeを入れていないMacと同じ条件で組み立て、身代わりのページで動かして画面を撮る
   app:
@@ -60,7 +61,8 @@ jobs:
         if: always()
         run: |
           for f in screenshots/*.png; do
-            sips -Z 1500 -s format jpeg -s formatOptions 55 "$f" --out /tmp/shot.jpg >/dev/null
+            case $(basename "$f") in script.png|voice.png) set -- -s formatOptions 85;; *) set -- -Z 1500 -s formatOptions 55;; esac
+            sips "$@" -s format jpeg "$f" --out /tmp/shot.jpg >/dev/null
             echo "BEGIN $(basename "$f" .png)"; base64 -b 4000 -i /tmp/shot.jpg; echo "END"
           done
       - if: always()

@@ -29,8 +29,3 @@ shoot script "/watch?v=japanese001" 14 -panel 台本
 shoot voice "/watch?v=japanese001" 14 -panel 声
 shoot nocaptions "/watch?v=nocaptions1" 8
 shoot off "/watch?v=japanese001" 8 -isOn NO
-
-# 切り分け: 同じページをSafariで開いた画面 (確かめたら消す)
-open -a Safari "http://127.0.0.1:8765/watch?v=japanese001"
-sleep 12
-screencapture -x "$OUT/safari.png"

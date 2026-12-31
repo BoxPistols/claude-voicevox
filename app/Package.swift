@@ -1,6 +1,7 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
+var products: [Product] = []
 var targets: [Target] = [
     // 画面を持たない部分。MacでもiPhoneでも同じものを使い、Linuxでもテストできる
     .target(name: "DubKit"),
@@ -10,6 +11,7 @@ var targets: [Target] = [
 ]
 
 #if os(macOS)
+products = [.executable(name: "Koekae", targets: ["Koekae"]), .library(name: "DubPlayer", targets: ["DubPlayer"])]
 targets += [
     // 動画のページと声の再生。WebKitとAVFoundationを使う。iPhone版でもそのまま使える
     .target(name: "DubPlayer", dependencies: ["DubKit"], resources: [.embedInCode("page.js")]),
@@ -19,4 +21,4 @@ targets += [
 ]
 #endif
 
-let package = Package(name: "Koekae", platforms: [.macOS(.v14), .iOS(.v17)], targets: targets)
+let package = Package(name: "Koekae", platforms: [.macOS(.v14), .iOS(.v17)], products: products, targets: targets)
