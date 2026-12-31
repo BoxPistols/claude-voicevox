@@ -45,6 +45,7 @@ jobs:
       - run: sudo xcode-select -s /Library/Developer/CommandLineTools && swift --version
       - run: ./app/install.sh build
       - run: ./app/Tests/screenshots.sh screenshots
+      - run: ./app/Tests/install.sh
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:

@@ -37,8 +37,9 @@ if [ -e "$APP" ]; then
   # 同じ名前の別のアプリを消さないよう、中身を確かめる
   ID=$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist" 2>/dev/null || true)
   [ "$ID" = io.github.boxpistols.koekae ] || fail "$APP は別のアプリです。名前を変えるか移してから、もう一度試してください"
-  osascript -e 'quit app id "io.github.boxpistols.koekae"' >/dev/null 2>&1 || true
-  rm -rf "$APP"
+  # 開いたままだと、次に開くときも古い版が出てくる
+  while pkill -x Koekae; do sleep 0.2; done
+  rm -rf "$APP" || fail "前の版を消せませんでした。Finderで $APP をゴミ箱に入れてから、もう一度試してください"
 fi
 mv "$BUILT" "$APP"
 echo "OK   $APP に入れました"
