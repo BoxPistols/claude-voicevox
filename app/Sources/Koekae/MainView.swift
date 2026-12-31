@@ -28,6 +28,11 @@ struct MainView: View {
         .inspector(isPresented: $showsPanel) {
             PanelView(controller: controller, panel: $panel)
                 .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+                .toolbar {
+                    Spacer()
+                    Button("台本と声", systemImage: "sidebar.right") { showsPanel.toggle() }
+                        .help("台本と声のパネルを出す・しまう")
+                }
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -36,10 +41,6 @@ struct MainView: View {
                 Button("再読み込み", systemImage: "arrow.clockwise") { stage.reload() }
             }
             ToolbarItem(placement: .principal) { addressField }
-            ToolbarItem(placement: .primaryAction) {
-                Button("台本と声", systemImage: "sidebar.right") { showsPanel.toggle() }
-                    .help("台本と声のパネルを出す・しまう")
-            }
         }
         .onChange(of: model.addressRequests) { addressIsFocused = true }
     }
@@ -99,10 +100,13 @@ private struct PanelView: View {
             .labelsHidden()
             .padding(12)
             Divider()
-            switch panel {
-            case .script: ScriptPanel(controller: controller)
-            case .voice: VoicePanel(controller: controller)
+            Group {
+                switch panel {
+                case .script: ScriptPanel(controller: controller)
+                case .voice: VoicePanel(controller: controller)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

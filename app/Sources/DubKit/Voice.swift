@@ -28,7 +28,8 @@ public struct Voice: Codable, Hashable, Identifiable, Sendable {
     public var id: String { "\(engine.rawValue)-\(styleID)" }
     /// 「ノーマル」しか無い話者が多いため、そのときは名前だけにする
     public var name: String { ["ノーマル", "ふつう"].contains(style) ? speaker : "\(speaker)（\(style)）" }
-    public var credit: String { "\(engine.name):\(name)" }
+    /// 録音を公開するときに書く表記。話し方の名前は付けない
+    public var credit: String { "\(engine.name):\(speaker)" }
 
     /// 声の高さの中央値 (Hz)。測っていない声ではnil
     public var pitch: Int? { engine == .voicevox ? measuredPitch[styleID] : nil }

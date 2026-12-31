@@ -21,7 +21,7 @@ final class ReadingsTests: XCTestCase {
     }
 
     func testVoiceNamesAndPitch() {
-        XCTAssertEqual(Voice.standard.credit, "VOICEVOX:里石ユカ（つぼみ）")
+        XCTAssertEqual(Voice.standard.credit, "VOICEVOX:里石ユカ")
         XCTAssertEqual(Voice.standard.pitch, 221)
         XCTAssertEqual(Voice(engine: .voicevox, styleID: 3, speaker: "ずんだもん", style: "ノーマル").pitch, 401)
         XCTAssertNil(Voice(engine: .aivis, styleID: 3, speaker: "x", style: "ノーマル").pitch)

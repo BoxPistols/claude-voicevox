@@ -81,7 +81,11 @@ import XCTest
             if try await done() { return }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
-        XCTFail("時間切れ: \(what) 状態=\(controller?.status as Any)\n\(controller?.journal.text ?? "")", file: file, line: line)
+        let page = try? await script("""
+            JSON.stringify({ address: location.href, visibility: document.visibilityState, time: video?.currentTime, paused: video?.paused,
+                             ready: video?.readyState, error: video?.error?.message, muted: video?.muted, rate: video?.playbackRate })
+            """)
+        XCTFail("時間切れ: \(what) 状態=\(controller?.status as Any)\n\(page ?? "ページ無し")\n\(controller?.journal.text ?? "")", file: file, line: line)
     }
 
     private func script(_ code: String) async throws -> Any? {

@@ -86,7 +86,7 @@
     document.querySelector('h1').textContent = info.title
     document.title = info.title
     player.classList.toggle('ad-showing', Boolean(info.advert))
-    video.src = '/video.webm'
+    video.src = '/video.mp4'
     player.playVideo()
     if (info.advert) setTimeout(() => { player.classList.remove('ad-showing'); video.currentTime = 0 }, info.advert)
   }

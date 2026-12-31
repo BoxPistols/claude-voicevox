@@ -5,6 +5,8 @@ Claude Code の応答を [VOICEVOX](https://voicevox.hiroshiba.jp/) か [AivisSp
 
 ターミナルを注視していられないときに、Claude Code が何を返したかを耳で追うための道具です。
 
+YouTubeの動画を別の声で聴くMacアプリ「声替え」も入っています。使い方は[docs/app.md](docs/app.md)にあります。
+
 ```mermaid
 flowchart LR
     A["Claude Code<br/>応答完了"] --> B["Stop フック<br/>voicevoice-hook.sh"]
@@ -252,7 +254,8 @@ export OPENAI_API_KEY="sk-..."
 ## ドキュメント
 
 - [docs/setup.md](docs/setup.md) — ゼロから環境を作る手順
-- [docs/youtube.md](docs/youtube.md) — YouTube動画を別の声で聴く
+- [docs/app.md](docs/app.md) — YouTubeを別の声で聴くMacアプリ「声替え」
+- [docs/youtube.md](docs/youtube.md) — YouTube動画を別の声で聴く（ターミナル）
 - [docs/architecture.md](docs/architecture.md) — キューの設計と、なぜこの作りにしたか
 - [docs/troubleshooting.md](docs/troubleshooting.md) — 音が出ないときの切り分け
 

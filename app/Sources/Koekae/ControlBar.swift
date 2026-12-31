@@ -33,7 +33,7 @@ struct ControlBar: View {
                 .help("声を選ぶ")
             Picker("速さ", selection: $controller.speed) {
                 ForEach(Array(stride(from: 8, through: 20, by: 1)), id: \.self) { step in
-                    Text("\(Double(step) / 10, specifier: "%.1f")倍").tag(Double(step) / 10)
+                    Text(verbatim: String(format: "%.1f倍", Double(step) / 10)).tag(Double(step) / 10)
                 }
             }
             .labelsHidden()

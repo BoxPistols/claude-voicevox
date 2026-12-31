@@ -96,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(captions("ja" if query.get("tlang") == "ja" else query.get("lang", "ja")))
         if url.path in ("/", "/watch", "/results"):
             return self.reply((HERE / "watch.html").read_bytes(), "text/html; charset=utf-8")
-        if url.path == "/video.webm":
+        if url.path == "/video.mp4":
             return self.video()
         self.reply({}, code=404)
 
@@ -104,13 +104,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def video(self):
         """動画の再生には、範囲を指定した取得への対応が要る。"""
-        data = (HERE / "video.webm").read_bytes()
+        data = (HERE / "video.mp4").read_bytes()
         found = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         if not found:
-            return self.reply(data, "video/webm", headers=[("Accept-Ranges", "bytes")])
+            return self.reply(data, "video/mp4", headers=[("Accept-Ranges", "bytes")])
         first = int(found[1])
         last = min(int(found[2] or len(data) - 1), len(data) - 1)
-        self.reply(data[first:last + 1], "video/webm", 206,
+        self.reply(data[first:last + 1], "video/mp4", 206,
                    [("Accept-Ranges", "bytes"), ("Content-Range", "bytes %d-%d/%d" % (first, last, len(data)))])
 
     def key_ok(self):
