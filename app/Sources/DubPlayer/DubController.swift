@@ -1,0 +1,346 @@
+import Combine
+import DubKit
+import Foundation
+
+/// 動画、訳、声をつないで、画面に出す状態を持つ。
+@MainActor public final class DubController: ObservableObject {
+    public enum Status: Equatable {
+        case off
+        case waiting                    // 動画を開いていない
+        case startingEngine(EngineKind)
+        case loading                    // 字幕を読み込んでいる
+        case running(DubSession.Phase)
+        case failed(Problem)
+    }
+
+    // MARK: 画面に出すもの
+
+    @Published public private(set) var status: Status = .off { didSet { statusChanged(from: oldValue) } }
+    @Published public private(set) var title = ""
+    /// どの字幕を読んでいるか
+    @Published public private(set) var source: String?
+    @Published public private(set) var script: [Passage] = []
+    @Published public private(set) var current: LineID?
+    @Published public private(set) var voices: [Voice] = []
+
+    // MARK: 利用者が選ぶもの
+
+    /// 「この声で聴く」。入れている間は、開いた動画を続けて読む
+    @Published public var isOn: Bool {
+        didSet {
+            guard isOn != oldValue else { return }
+            defaults.set(isOn, forKey: "isOn")
+            switched()
+        }
+    }
+    @Published public var voice: Voice { didSet { if voice != oldValue { keep(voice, "voice"); revoice() } } }
+    @Published public var speed: Double { didSet { if speed != oldValue { defaults.set(speed, forKey: "speed"); revoice() } } }
+    @Published public var readings: [String: String] { didSet { if readings != oldValue { keep(readings, "readings"); revoice() } } }
+    @Published private var tunings: [String: Tuning] { didSet { if tunings != oldValue { keep(tunings, "tunings"); revoice() } } }
+
+    /// 今の声の話し方
+    public var tuning: Tuning {
+        get { tunings[voice.id] ?? Tuning() }
+        set { tunings[voice.id] = newValue }
+    }
+
+    public static let speeds = 0.8...2.0
+
+    // MARK: Macの仕組みを使うもの
+
+    /// 声のアプリを開く。入っていなければfalse
+    public var openEngine: (EngineKind) -> Bool = { _ in false }
+    /// 登録してあるDeepLのAPIキー
+    public var deepLKey: () async -> String? = { nil }
+
+    public let journal = Journal()
+    private let stage: WebStage
+    private let output: VoiceOutput
+    private let sampleOutput: VoiceOutput
+    private let defaults: UserDefaults
+    private let cacheFolder: URL
+
+    private var watcher: Task<Void, Never>?
+    private var session: DubSession?
+    private var pendingChange: Task<Void, Never>?
+    private var scripts: [String: [Passage]] = [:]
+    /// 読めなかった動画。別の動画を開くか、もう一度試すまで触らない
+    private var givenUp: String?
+    private var opened: Set<EngineKind> = []
+    private var activity: NSObjectProtocol?
+
+    public init(stage: WebStage, output: VoiceOutput = AudioOutput(), sampleOutput: VoiceOutput = AudioOutput(),
+                defaults: UserDefaults = .standard, cacheFolder: URL? = nil) {
+        self.stage = stage
+        self.output = output
+        self.sampleOutput = sampleOutput
+        self.defaults = defaults
+        self.cacheFolder = cacheFolder ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("io.github.boxpistols.koekae/translations")
+        func saved<Value: Decodable>(_ key: String) -> Value? {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
+        }
+        defaults.register(defaults: ["isOn": true, "speed": 1.3])
+        isOn = defaults.bool(forKey: "isOn")
+        speed = defaults.double(forKey: "speed")
+        voice = saved("voice") ?? .standard
+        tunings = saved("tunings") ?? [:]
+        readings = saved("readings") ?? [:]
+    }
+
+    /// 画面ができたら呼ぶ。
+    public func start() {
+        Task { await loadVoices() }
+        switched()
+    }
+
+    private func keep(_ value: some Encodable, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+
+    // MARK: 操作
+
+    public func jump(to line: LineID) { Task { await session?.jump(to: line) } }
+    public func skip(_ step: Int) { Task { await session?.skip(step) } }
+
+    public var isPlaying: Bool {
+        guard case .running(let phase) = status else { return false }
+        return ![.paused, .finished].contains(phase)
+    }
+
+    public func togglePlaying() {
+        let play = !isPlaying
+        Task { await session?.setPlaying(play) }
+    }
+
+    public func changeSpeed(by step: Double) {
+        let new = ((speed + step) * 10).rounded() / 10
+        speed = min(DubController.speeds.upperBound, max(DubController.speeds.lowerBound, new))
+    }
+
+    /// うまくいかなかった動画を、もう一度始める。
+    public func retry() {
+        givenUp = nil
+        opened = []
+    }
+
+    /// 今の声で、短い文を読む。
+    public func playSample() {
+        let line = current.flatMap { id in script[id.passage].lines?[id.index].text }
+        let speak = speaker()
+        Task {
+            do {
+                let audio = try await speak(line ?? "この声で動画を読みます。ReactやTypeScriptの話も、聞き取りやすいですか。")
+                _ = try sampleOutput.start(audio)
+            } catch let problem as Problem {
+                if status == .off || status == .waiting { status = .failed(problem) }
+            } catch {}
+        }
+    }
+
+    // MARK: 声
+
+    public func address(of kind: EngineKind) -> URL {
+        defaults.string(forKey: kind.rawValue + "Address").flatMap(URL.init(string:)) ?? kind.defaultAddress
+    }
+
+    public func setAddress(_ text: String, of kind: EngineKind) {
+        let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))
+        if let url, url.host != nil, url != kind.defaultAddress {
+            defaults.set(url.absoluteString, forKey: kind.rawValue + "Address")
+        } else {
+            defaults.removeObject(forKey: kind.rawValue + "Address")
+        }
+        Task { await loadVoices() }
+    }
+
+    public func isRunning(_ kind: EngineKind) async -> Bool { await engine(kind).isRunning() }
+
+    public func loadVoices() async {
+        var found: [Voice] = []
+        for kind in EngineKind.allCases { found += (try? await engine(kind).voices()) ?? [] }
+        if !found.isEmpty { voices = found }
+    }
+
+    private func engine(_ kind: EngineKind) -> VoiceEngine { VoiceEngine(kind, address: address(of: kind)) }
+
+    private func speaker() -> (String) async throws -> Data {
+        let engine = engine(voice.engine), voice = voice, speed = speed, tuning = tuning, words = Readings(custom: readings)
+        return { try await engine.speak(words.apply(to: $0), voice: voice, speed: speed, tuning: tuning) }
+    }
+
+    /// 声や話し方が変わった。読んでいる途中なら今の文を読み直し、そうでなければ短い文で聴かせる。
+    private func revoice() {
+        pendingChange?.cancel()
+        pendingChange = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000) // つまみを動かしている間は待つ
+            guard !Task.isCancelled else { return }
+            session?.silentRate = speed
+            session?.change(speak: speaker())
+            if !isPlaying { playSample() }
+        }
+    }
+
+    // MARK: 動画を見張る
+
+    private func switched() {
+        givenUp = nil
+        let previous = watcher, session = session
+        previous?.cancel()
+        self.session = nil
+        clear()
+        status = isOn ? .waiting : .off
+        watcher = Task {
+            // 前の処理が終わってから始める。順が前後すると、元の音と声が重なる
+            await session?.stop()
+            await stage.release()
+            await previous?.value
+            guard isOn else { return await stage.release() }
+            while !Task.isCancelled {
+                await look()
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+    }
+
+    private func clear() {
+        script = []
+        current = nil
+        source = nil
+        title = ""
+    }
+
+    private func look() async {
+        let state = await stage.state(), video = await stage.video()
+        guard !Task.isCancelled else { return }
+        guard let video else {
+            givenUp = nil
+            clear()
+            status = state?.videoID == nil ? .waiting : .loading
+            return
+        }
+        // 声のアプリが後から起動したら、続きを始める
+        if givenUp == video.id, case .failed(let problem) = status, case .openEngine(let kind) = problem.remedy,
+           await engine(kind).isRunning() { givenUp = nil }
+        guard givenUp != video.id, let state else { return }
+        if state.isAdvert { // 広告が終わってから始める
+            status = .running(.advert)
+            return
+        }
+        await dub(video, from: state)
+    }
+
+    private func dub(_ video: Video, from beginning: VideoState) async {
+        title = video.title
+        status = .loading
+        await stage.take()
+        do {
+            if video.isLive { throw Problem("ライブ配信は読めません。終わった後の録画なら、字幕が付くと読めます") }
+            try await wake(engine(voice.engine))
+            let (passages, translate) = try await prepareScript(of: video)
+            try Task.checkCancellation()
+            // 準備の間に進んだ分を戻して、最初の文から読む
+            if let now = await stage.state(), now.videoID == video.id, now.seeks == beginning.seeks,
+               (0.5...20).contains(now.time - beginning.time) { await stage.seek(to: beginning.time) }
+
+            let session = DubSession(videoID: video.id, passages: passages, stage: stage, output: output,
+                                     translate: translate, speak: speaker())
+            session.silentRate = speed
+            session.onChange = { [weak self, weak session] in
+                guard let self, let session, session === self.session else { return }
+                if self.script != session.passages { self.script = session.passages }
+                self.current = session.current
+                self.status = .running(session.phase)
+            }
+            self.session = session
+            script = passages
+            await session.run()
+            guard !Task.isCancelled else { return }
+            if case .failed(let problem) = session.phase { throw problem }
+            self.session = nil // 別の動画へ移った
+            clear()
+        } catch {
+            guard !Task.isCancelled else { return }
+            session = nil
+            givenUp = video.id
+            await stage.release()
+            status = .failed(error as? Problem ?? Problem(error.localizedDescription, .retry))
+        }
+    }
+
+    /// 声のアプリが動いていなければ、開いて準備ができるまで待つ。
+    private func wake(_ engine: VoiceEngine) async throws {
+        if await engine.isRunning() {
+            if !voices.contains(where: { $0.engine == engine.kind }) { await loadVoices() }
+            return
+        }
+        let problem = Problem("\(engine.kind.name)が起動していません", .openEngine(engine.kind))
+        guard opened.insert(engine.kind).inserted, openEngine(engine.kind) else { throw problem }
+        status = .startingEngine(engine.kind)
+        await stage.setPlaying(false)
+        for _ in 0..<60 {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            guard await engine.isRunning() else { continue }
+            await loadVoices()
+            await engine.warmUp(voice)
+            await stage.setPlaying(true)
+            status = .loading
+            return
+        }
+        throw problem
+    }
+
+    // MARK: 台本
+
+    private func prepareScript(of video: Video) async throws -> ([Passage], ((Passage) async throws -> String)?) {
+        let key = await deepLKey()
+        guard let choice = chooseCaption(from: video.tracks, original: video.originalLanguage, canTranslate: key != nil) else {
+            throw Problem("この動画には字幕がありません。元の音声のまま再生します")
+        }
+        source = choice.label
+        let cached = scripts[video.id + choice.label]
+        let passages = try await cached ?? loadCaptions(of: video, choice)
+        scripts[video.id + choice.label] = passages
+        guard choice.route == .deepL, let key else { return (passages, nil) }
+
+        let deepL = DeepL(key: key, address: defaults.string(forKey: "deepLAddress").flatMap(URL.init(string:)))
+        let memory = TranslationMemory(videoID: video.id, folder: cacheFolder)
+        return (passages, { passage in
+            let text = passage.source ?? ""
+            return try await memory.translation(of: text) {
+                let around = passages.filter { abs($0.id - passage.id) == 1 }.compactMap(\.source)
+                return try await deepL.translate(text, context: ([video.title] + around).joined(separator: "\n"))
+            }
+        })
+    }
+
+    private func loadCaptions(of video: Video, _ choice: CaptionChoice) async throws -> [Passage] {
+        let file = await stage.captions(of: video.id, track: choice.track.id,
+                                        translatedTo: choice.route == .youTubeTranslation ? "ja" : nil)
+        journal.note("字幕 \(video.tracks.map(\.id)) → \(choice.track.id) \(choice.route) HTTP \(file?.status ?? -1) \(file?.text.utf8.count ?? 0)バイト")
+        if file?.status == 429 {
+            throw Problem("YouTubeの自動翻訳が混み合っています。DeepLのAPIキーを登録すると、DeepLで訳せます", .openTranslationSettings)
+        }
+        guard let file, file.status == 200, !file.text.isEmpty else { throw Problem("字幕を読み込めませんでした", .retry) }
+        let cues = try parseCaptions(json3: Data(file.text.utf8))
+        let passages = choice.route == .deepL ? foreignScript(from: cues) : japaneseScript(from: cues)
+        journal.note("字幕の区切り \(cues.count) → 段落 \(passages.count)")
+        guard !passages.isEmpty else { throw Problem("字幕に読み上げる文がありません。元の音声のまま再生します") }
+        return passages
+    }
+
+    // MARK: 記録と、Macが眠らないようにする処理
+
+    private func statusChanged(from old: Status) {
+        guard status != old else { return }
+        journal.note("\(status)")
+        let isPlaying = isPlaying
+        if isPlaying, activity == nil {
+            // 再生中に画面が消えたり、裏に回った間に処理を遅らされたりしないようにする
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "動画の再生")
+        } else if !isPlaying, let running = activity {
+            ProcessInfo.processInfo.endActivity(running)
+            activity = nil
+        }
+    }
+}

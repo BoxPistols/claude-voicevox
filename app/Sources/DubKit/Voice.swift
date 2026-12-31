@@ -1,0 +1,132 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// 声を作るアプリ。どちらも同じ形式のAPIを持つ。
+public enum EngineKind: String, Codable, CaseIterable, Sendable {
+    case voicevox, aivis
+
+    public var name: String { self == .voicevox ? "VOICEVOX" : "AivisSpeech" }
+    public var defaultAddress: URL { URL(string: self == .voicevox ? "http://127.0.0.1:50021" : "http://127.0.0.1:10101")! }
+}
+
+/// 声。1人の話者が、話し方 (スタイル) ごとに別の声を持つ。
+public struct Voice: Codable, Hashable, Identifiable, Sendable {
+    public var engine: EngineKind
+    public var styleID: Int
+    public var speaker: String
+    public var style: String
+
+    public init(engine: EngineKind, styleID: Int, speaker: String, style: String) {
+        self.engine = engine
+        self.styleID = styleID
+        self.speaker = speaker
+        self.style = style
+    }
+
+    public var id: String { "\(engine.rawValue)-\(styleID)" }
+    /// 「ノーマル」しか無い話者が多いため、そのときは名前だけにする
+    public var name: String { ["ノーマル", "ふつう"].contains(style) ? speaker : "\(speaker)（\(style)）" }
+    public var credit: String { "\(engine.name):\(name)" }
+
+    /// 声の高さの中央値 (Hz)。測っていない声ではnil
+    public var pitch: Int? { engine == .voicevox ? measuredPitch[styleID] : nil }
+
+    public static let standard = Voice(engine: .voicevox, styleID: 126, speaker: "里石ユカ", style: "つぼみ")
+}
+
+/// 声ごとの話し方の調整。
+public struct Tuning: Codable, Equatable, Sendable {
+    public var pitch: Double
+    public var intonation: Double
+    public var pause: Double
+
+    public init(pitch: Double = 0, intonation: Double = 1, pause: Double = 1) {
+        self.pitch = pitch
+        self.intonation = intonation
+        self.pause = pause
+    }
+
+    public static let pitchRange = -0.15...0.15
+    public static let intonationRange = 0.0...2.0
+    public static let pauseRange = 0.0...2.0
+}
+
+/// VOICEVOXかAivisSpeechに声を作ってもらう。
+public struct VoiceEngine: Sendable {
+    public let kind: EngineKind
+    public let address: URL
+
+    public init(_ kind: EngineKind, address: URL? = nil) {
+        self.kind = kind
+        self.address = address ?? kind.defaultAddress
+    }
+
+    public func isRunning() async -> Bool {
+        (try? await send("GET", "version", timeout: 2)) != nil
+    }
+
+    public func voices() async throws -> [Voice] {
+        struct Speaker: Decodable {
+            struct Style: Decodable { var name: String; var id: Int; var type: String? }
+            var name: String
+            var styles: [Style]
+        }
+        let speakers = try JSONDecoder().decode([Speaker].self, from: await send("GET", "speakers", timeout: 20))
+        return speakers.flatMap { speaker in
+            // 種別は増えることがある (0.27でstreaming_talkが加わった) ため、歌の声だけを除く
+            speaker.styles.filter { !["sing", "singing_teacher", "frame_decode"].contains($0.type ?? "talk") }
+                .map { Voice(engine: kind, styleID: $0.id, speaker: speaker.name, style: $0.name) }
+        }
+    }
+
+    /// 最初の1文が遅れないよう、声のデータを先に読み込んでもらう。
+    public func warmUp(_ voice: Voice) async {
+        _ = try? await send("POST", "initialize_speaker", ["speaker": "\(voice.styleID)", "skip_reinit": "true"], timeout: 60)
+    }
+
+    /// WAVを返す。
+    public func speak(_ text: String, voice: Voice, speed: Double, tuning: Tuning) async throws -> Data {
+        let speaker = ["speaker": "\(voice.styleID)"]
+        let query = try await send("POST", "audio_query", speaker.merging(["text": text]) { a, _ in a })
+        guard var body = try JSONSerialization.jsonObject(with: query) as? [String: Any] else {
+            throw Problem("\(kind.name)の応答を読み取れませんでした")
+        }
+        body["speedScale"] = speed
+        body["pitchScale"] = tuning.pitch
+        body["intonationScale"] = tuning.intonation
+        body["pauseLengthScale"] = tuning.pause
+        // 文と文の間も「間」に合わせる
+        body["postPhonemeLength"] = 0.1 * tuning.pause
+        return try await send("POST", "synthesis", speaker, body: JSONSerialization.data(withJSONObject: body))
+    }
+
+    private func send(_ method: String, _ path: String, _ query: [String: String] = [:], body: Data? = nil,
+                      timeout: Double = 120) async throws -> Data {
+        var parts = URLComponents(url: address.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            parts.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // 「+」は空白と解釈されるため、記号のまま届くようにする (C++など)
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        var request = URLRequest(url: parts.url!, timeoutInterval: timeout)
+        request.httpMethod = method
+        if method == "POST" {
+            request.httpBody = body ?? Data()
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let error as URLError where error.code != .cancelled {
+            throw Problem("\(kind.name)に接続できません", .openEngine(kind))
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw EngineRejected(status: status) }
+        return data
+    }
+}
+
+/// エンジンが読めなかった文。その文だけ飛ばして続ける。
+struct EngineRejected: Error { let status: Int }

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>テスト用の動画ページ</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; font: 15px/1.7 system-ui, sans-serif; color: #1c1c1c; background: #fff }
+  header { padding: 14px 24px; border-bottom: 1px solid #e3e3e3; font-weight: 600 }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; padding: 24px; max-width: 1280px }
+  #movie_player { position: relative; background: #111; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9 }
+  #movie_player video { width: 100%; height: 100%; display: block }
+  #movie_player.ad-showing::after { content: '広告'; position: absolute; left: 12px; bottom: 12px; padding: 2px 10px; background: #ffd54f; border-radius: 4px }
+  .ytp-subtitles-button { position: absolute; right: 12px; bottom: 12px }
+  h1 { font-size: 20px; margin: 16px 0 4px }
+  p { margin: 0; color: #5c5c5c }
+  nav a { display: block; padding: 10px 12px; margin-bottom: 8px; border: 1px solid #e3e3e3; border-radius: 8px; color: inherit; text-decoration: none }
+  [hidden] { display: none !important }
+</style>
+<header>テスト用の動画ページ（本物のYouTubeではありません）</header>
+<main id="watch">
+  <div>
+    <div id="movie_player" class="html5-video-player">
+      <video playsinline></video>
+      <button class="ytp-subtitles-button" aria-pressed="false">字幕</button>
+    </div>
+    <h1></h1>
+    <p>字幕の取得、消音、速さの変更、広告の扱いを確かめるためのページです。</p>
+  </div>
+  <nav></nav>
+</main>
+<script>
+  // YouTubeの再生ページのうち、アプリが使う部分だけを同じ形で用意する
+  const VIDEOS = {
+    japanese001: { title: 'Reactの新しいコンパイラーを試す', tracks: ['a.ja'] },
+    english0001: { title: 'Trying the new React compiler', tracks: ['a.en'] },
+    dubbed00001: { title: '自動で吹き替えられた動画', tracks: ['a.ja', 'a.en'], original: 'en' },
+    nocaptions1: { title: '字幕の無い動画', tracks: [] },
+    advert00001: { title: '広告から始まる動画', tracks: ['a.ja'], advert: 1500 },
+  }
+  const player = document.getElementById('movie_player')
+  const video = player.querySelector('video')
+  const button = player.querySelector('button')
+  let response = null
+
+  document.querySelector('nav').innerHTML = Object.entries(VIDEOS)
+    .map(([id, { title }]) => `<a href="/watch?v=${id}">${title}</a>`).join('')
+
+  const requestCaptions = () => {
+    const track = response.captions?.playerCaptionsTracklistRenderer.captionTracks[0]
+    if (!track) return
+    const request = new XMLHttpRequest()
+    request.open('GET', `${track.baseUrl}&fmt=json3&pot=permit-${response.videoDetails.videoId}&potc=1&c=WEB`)
+    request.send()
+  }
+
+  Object.assign(player, {
+    getPlayerResponse: () => response,
+    playVideo: () => video.play().catch(() => {}),
+    pauseVideo: () => video.pause(),
+    seekTo: (time) => { video.currentTime = time },
+    toggleSubtitles() {
+      const on = button.getAttribute('aria-pressed') !== 'true'
+      button.setAttribute('aria-pressed', on)
+      localStorage.setItem('yt-player-sticky-caption', on)
+      window.toggles = (window.toggles ?? 0) + 1
+      if (on) requestCaptions()
+    },
+  })
+  button.onclick = () => player.toggleSubtitles()
+
+  const open = async () => {
+    const id = new URLSearchParams(location.search).get('v')
+    const info = VIDEOS[id]
+    document.getElementById('watch').hidden = !info
+    video.pause()
+    if (!info) return
+    await new Promise((done) => setTimeout(done, 200)) // 動画の情報は、アドレスが変わった後に届く
+    const audioTracks = info.original
+      ? [{ audioTrack: { id: `${info.original}.4`, displayName: '英語（オリジナル）' } }, { audioTrack: { id: 'ja.10', displayName: '日本語' } }] : []
+    response = {
+      videoDetails: { videoId: id, title: info.title },
+      streamingData: { adaptiveFormats: [{ itag: 1 }, ...audioTracks] },
+      captions: info.tracks.length ? { playerCaptionsTracklistRenderer: { captionTracks: info.tracks.map((vssId) => (
+        { vssId, languageCode: vssId.split('.').pop(), kind: 'asr', baseUrl: `/api/timedtext?v=${id}&lang=${vssId.split('.').pop()}&kind=asr` })) } } : undefined,
+    }
+    document.querySelector('h1').textContent = info.title
+    document.title = info.title
+    player.classList.toggle('ad-showing', Boolean(info.advert))
+    video.src = '/video.webm'
+    player.playVideo()
+    if (info.advert) setTimeout(() => { player.classList.remove('ad-showing'); video.currentTime = 0 }, info.advert)
+  }
+  document.querySelector('nav').onclick = (event) => {
+    event.preventDefault()
+    history.pushState(null, '', event.target.href)
+    open()
+  }
+  window.onpopstate = open
+  open()
+</script>
+</html>

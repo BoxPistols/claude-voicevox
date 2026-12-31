@@ -1,0 +1,174 @@
+// YouTubeのページの中で動く部分。アプリから呼ばれたときだけ働く。
+//
+// 動画と音声のデータには触らず、ページの作りも変えない。人が画面で行う操作
+// (消音、速さ、再生と停止、位置の移動、字幕の表示) を代わりに行い、今の様子を返す。
+(() => {
+  'use strict'
+  if (window.koekae) return
+
+  // 画面に出ている再生プレーヤー。一覧にマウスを乗せたときの試し再生は対象にしない
+  const player = () => [...document.querySelectorAll('#movie_player, #shorts-player')]
+    .find((element) => element.getClientRects().length > 0)
+  const video = () => player()?.querySelector('video')
+  const isAdvert = () => Boolean(player()?.matches('.ad-showing, .ad-interrupting'))
+  const details = () => player()?.getPlayerResponse?.()
+  const captionTracks = () => details()?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []
+
+  // 開いている動画。広告の間はプレーヤーが広告の情報を返すことがあるため、アドレスを先に見る
+  const videoID = () => {
+    if (!video()) return null
+    const { pathname, searchParams } = new URL(location.href)
+    if (pathname === '/watch') return searchParams.get('v')
+    if (pathname.startsWith('/shorts/')) return pathname.split('/')[2]
+    return details()?.videoDetails?.videoId ?? null // 小さい画面で見続けているとき
+  }
+
+  // MARK: 字幕
+
+  // 字幕の取得には、プレーヤーが動画ごとに作る印 (pot) が要る。
+  // プレーヤーが字幕を取りに行ったときのアドレスを、ブラウザの通信の記録から見つける
+  const requests = new Map()
+  const remember = (address) => {
+    if (!address?.includes('/api/timedtext')) return
+    const url = new URL(address, location.href)
+    if (url.searchParams.get('pot')) requests.set(url.searchParams.get('v'), url)
+  }
+  new PerformanceObserver((list) => list.getEntries().forEach((entry) => remember(entry.name)))
+    .observe({ type: 'resource', buffered: true })
+
+  const sleep = (milliseconds) => new Promise((done) => setTimeout(done, milliseconds))
+
+  const ownRequest = async (id) => {
+    if (requests.has(id)) return requests.get(id)
+    // 字幕がオフのときは、少しの間だけオンにしてプレーヤーに取りに行かせ、元に戻す
+    const button = player()?.querySelector('.ytp-subtitles-button')
+    const isOn = () => button?.getAttribute('aria-pressed') === 'true'
+    const toggle = () => (player()?.toggleSubtitles ? player().toggleSubtitles() : button.click())
+    const setting = 'yt-player-sticky-caption' // 字幕を出すかどうかを、YouTubeが覚えておく場所
+    const before = localStorage.getItem(setting)
+    const turnedOn = button && !isOn()
+    if (turnedOn) toggle()
+    for (let n = 0; n < 60 && !requests.has(id) && videoID() === id; n += 1) {
+      await sleep(100)
+      player()?.getAudioTrack?.()?.captionTracks?.forEach((track) => remember(track.url))
+    }
+    if (turnedOn && isOn()) {
+      toggle()
+      if (before === null) localStorage.removeItem(setting)
+      else localStorage.setItem(setting, before)
+    }
+    return requests.get(id)
+  }
+
+  // どの字幕かを決める項目。プレーヤーが選んでいる字幕と違うことがあるので、写さない
+  const trackKeys = ['v', 'lang', 'kind', 'name', 'tlang', 'variant', 'fmt']
+
+  const captions = async (id, trackID, translateTo) => {
+    const track = captionTracks().find((candidate) => candidate.vssId === trackID)
+    if (!track || videoID() !== id) return { status: 0, text: '' }
+    const url = new URL(track.baseUrl, location.href)
+    const request = await ownRequest(id)
+    request?.searchParams.forEach((value, key) => {
+      if (!trackKeys.includes(key) && !url.searchParams.has(key)) url.searchParams.set(key, value)
+    })
+    url.searchParams.set('fmt', 'json3')
+    if (translateTo) url.searchParams.set('tlang', translateTo)
+    const answer = await fetch(url)
+    return { status: answer.status, text: await answer.text() }
+  }
+
+  // 自動で吹き替えられた動画の、元の言語。音声が1つだけの動画では分からない
+  const originalLanguage = () => {
+    const tracks = (details()?.streamingData?.adaptiveFormats ?? []).map((format) => format.audioTrack).filter(Boolean)
+    const original = tracks.find((track) => /original|オリジナル/i.test(track.displayName ?? ''))
+      ?? tracks.find((track) => /\.4$/.test(track.id ?? ''))
+    return original?.id?.split('.')[0] ?? null
+  }
+
+  // MARK: 再生
+
+  let taken = null // 声を替えている間だけ、元の音と速さを覚えておく
+  let rate = 1
+  let seeks = 0
+  let lastTime = 0
+  let ownSeek = null
+
+  // YouTubeが音や速さを戻すことがあるため、様子を見るたびに合わせ直す
+  const apply = () => {
+    const element = video()
+    if (!taken || !element || isAdvert()) return
+    if (!element.muted) element.muted = true
+    if (Math.abs(element.playbackRate - rate) > 0.01) element.playbackRate = rate
+  }
+
+  document.addEventListener('seeking', ({ target }) => {
+    if (target !== video() || isAdvert()) return
+    const byApp = ownSeek && performance.now() < ownSeek.until && Math.abs(target.currentTime - ownSeek.time) < 1
+    if (!byApp && Math.abs(target.currentTime - lastTime) > 1) seeks += 1
+    lastTime = target.currentTime
+  }, true)
+
+  const koekae = {
+    // 開いている動画の情報。まだ読み込めていなければnull
+    video() {
+      const id = videoID()
+      const info = details()?.videoDetails
+      if (!id || info?.videoId !== id) return null
+      return {
+        id,
+        title: info.title ?? '',
+        isLive: Boolean(info.isLive || info.isUpcoming),
+        originalLanguage: originalLanguage(),
+        tracks: captionTracks().map(({ vssId, languageCode, kind }) => (
+          { id: vssId, language: languageCode, isAutomatic: kind === 'asr' })),
+      }
+    },
+    state() {
+      const element = video()
+      apply()
+      if (element && !isAdvert()) lastTime = element.currentTime
+      return {
+        videoID: videoID(),
+        time: element?.currentTime ?? 0,
+        isPaused: element?.paused ?? true,
+        hasEnded: element?.ended ?? false,
+        isAdvert: isAdvert(),
+        seeks,
+      }
+    },
+    captions,
+    take() {
+      const element = video()
+      if (!element) return
+      taken ??= { muted: element.muted, rate: element.playbackRate }
+      rate = 1
+      apply()
+    },
+    release() {
+      const element = video()
+      if (taken && element) {
+        element.muted = taken.muted
+        element.playbackRate = taken.rate
+      }
+      taken = null
+    },
+    setRate(value) {
+      rate = value
+      apply()
+    },
+    setPlaying(playing) {
+      const element = video()
+      if (!element || element.paused === !playing) return
+      if (playing) (player().playVideo ? player().playVideo() : element.play())
+      else (player().pauseVideo ? player().pauseVideo() : element.pause())
+    },
+    seek(time) {
+      const element = video()
+      if (!element) return
+      ownSeek = { time, until: performance.now() + 3000 }
+      if (player().seekTo) player().seekTo(time, true)
+      else element.currentTime = time
+    },
+  }
+  Object.defineProperty(window, 'koekae', { value: Object.freeze(koekae) })
+})()

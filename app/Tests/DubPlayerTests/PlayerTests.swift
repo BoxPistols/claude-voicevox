@@ -1,0 +1,281 @@
+import AppKit
+import DubKit
+import StandIn
+import WebKit
+import XCTest
+@testable import DubPlayer
+
+/// 音を出さずに、時間だけが進む声。
+@MainActor private final class SilentOutput: VoiceOutput {
+    private(set) var count = 0
+    private var length = 0.0, played = 0.0, startedAt: Double?
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    func start(_ audio: Data) throws -> Double {
+        length = Double(audio.count - 44) / 48_000
+        played = 0
+        startedAt = now
+        count += 1
+        return length
+    }
+    func pause() {
+        played = position
+        startedAt = nil
+    }
+    func resume() { if startedAt == nil, length > 0 { startedAt = now } }
+    func stop() {
+        length = 0
+        startedAt = nil
+    }
+    var position: Double { min(length, played + (startedAt.map { now - $0 } ?? 0)) }
+    var hasFinished: Bool { position >= length }
+}
+
+/// 本物のWebKitで、身代わりのページを相手に確かめる。
+@MainActor final class PlayerTests: XCTestCase {
+    private var server: StandIn!
+    private var stage: WebStage!
+    private var window: NSWindow!
+    private var output: SilentOutput!
+    private var controller: DubController!
+    private var folder: URL!
+    private var deepLKey: String?
+
+    override func setUp() async throws {
+        server = try StandIn()
+        stage = WebStage(home: server.address)
+        window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 1000, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = stage.webView
+        window.orderFrontRegardless()
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        output = SilentOutput()
+    }
+
+    override func tearDown() async throws {
+        controller?.isOn = false
+        stage.webView.stopLoading()
+        window.close()
+        server.stop()
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func makeController(speed: Double = 2, engine: URL? = nil) {
+        let defaults = UserDefaults(suiteName: "koekae-tests")!
+        defaults.removePersistentDomain(forName: "koekae-tests")
+        defaults.set(speed, forKey: "speed")
+        defaults.set((engine ?? server.address).absoluteString, forKey: "voicevoxAddress")
+        defaults.set("http://127.0.0.1:9", forKey: "aivisAddress")
+        defaults.set(server.address.absoluteString, forKey: "deepLAddress")
+        controller = DubController(stage: stage, output: output, sampleOutput: SilentOutput(), defaults: defaults, cacheFolder: folder)
+        controller.deepLKey = { [unowned self] in self.deepLKey }
+        controller.start()
+    }
+
+    private func open(_ id: String) { stage.open(server.address.appending(path: "watch").appending(queryItems: [URLQueryItem(name: "v", value: id)])) }
+
+    private func wait(_ seconds: Double = 15, _ what: String = "", file: StaticString = #filePath, line: UInt = #line,
+                      until done: () async throws -> Bool) async rethrows {
+        let end = Date() + seconds
+        while Date() < end {
+            if try await done() { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("時間切れ: \(what) 状態=\(controller?.status as Any)\n\(controller?.journal.text ?? "")", file: file, line: line)
+    }
+
+    private func script(_ code: String) async throws -> Any? {
+        try await stage.webView.callAsyncJavaScript("const video = document.querySelector('video'); return \(code)", contentWorld: .page)
+    }
+    private func isMuted() async throws -> Bool { try await script("video.muted") as? Bool ?? false }
+
+    // MARK: ページの操作
+
+    func testReadsCaptionsOfTheVideo() async throws {
+        open("dubbed00001")
+        var video: Video?
+        await wait { video = await stage.video(); return video != nil }
+        XCTAssertEqual(video?.tracks.map(\.id), ["a.ja", "a.en"])
+        XCTAssertEqual(video?.originalLanguage, "en")
+        let english = await stage.captions(of: "dubbed00001", track: "a.en", translatedTo: nil)
+        XCTAssertEqual(english?.status, 200)
+        let cues = try parseCaptions(json3: Data((english?.text ?? "").utf8))
+        XCTAssertEqual(cues.count, 8)
+        XCTAssertGreaterThan(cues[0].words.count, 3)
+        let japanese = await stage.captions(of: "dubbed00001", track: "a.en", translatedTo: "ja")
+        XCTAssertTrue(japanese?.text.contains("今日は") == true)
+        let shown = try await script("document.querySelector('.ytp-subtitles-button').getAttribute('aria-pressed')") as? String
+        XCTAssertEqual(shown, "false", "字幕の表示は元に戻す")
+    }
+
+    func testMovesThePlayerAndGivesItBack() async throws {
+        open("japanese001")
+        await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
+        await stage.take()
+        await stage.setRate(2)
+        var muted = try await isMuted(), rate = try await script("video.playbackRate") as? Double
+        XCTAssertTrue(muted)
+        XCTAssertEqual(rate, 2)
+        let before = await stage.state()?.time ?? 0, clock = Date()
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        let moved = (await stage.state()?.time ?? 0) - before
+        XCTAssertEqual(moved / Date().timeIntervalSince(clock), 2, accuracy: 0.4, "指定した速さで進む")
+        await stage.seek(to: 20)
+        await wait { (await stage.state()?.time ?? 0) >= 20 }
+        var seeks = await stage.state()?.seeks
+        XCTAssertEqual(seeks, 0)
+        _ = try await script("video.currentTime = 5")
+        await wait { (await stage.state()?.time ?? 99) < 8 }
+        seeks = await stage.state()?.seeks
+        XCTAssertEqual(seeks, 1, "利用者が動かした分は数える")
+        await stage.release()
+        muted = try await isMuted()
+        rate = try await script("video.playbackRate") as? Double
+        XCTAssertFalse(muted)
+        XCTAssertEqual(rate, 1)
+    }
+
+    func testKeepsPlayingBehindOtherWindows() async throws {
+        open("japanese001")
+        await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
+        await stage.take()
+        window.orderOut(nil)
+        let before = await stage.state()?.time ?? 0
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        let state = await stage.state()
+        XCTAssertEqual(state?.isPaused, false)
+        XCTAssertGreaterThan((state?.time ?? 0) - before, 2)
+    }
+
+    // MARK: 全体
+
+    func testReadsAJapaneseVideoToTheEnd() async throws {
+        makeController()
+        await wait { controller.status == .waiting && !controller.voices.isEmpty }
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        let muted = try await isMuted()
+        XCTAssertTrue(muted)
+        XCTAssertEqual(controller.source, "自動字幕")
+        XCTAssertEqual(controller.script.count, 8)
+        XCTAssertEqual(controller.current, LineID(0, 0), "準備の間に進んでも、最初の文から読む")
+        // 映像が、読んでいる文の場面からずれない
+        var worst = 0.0
+        await wait(40, "読み終わる") {
+            if controller.status == .running(.speaking), let id = controller.current, let time = await stage.state()?.time {
+                let line = controller.script[id.passage].lines![id.index]
+                worst = max(worst, line.start - time, time - line.end)
+            }
+            return controller.status == .running(.finished)
+        }
+        XCTAssertEqual(output.count, 8)
+        XCTAssertLessThan(worst, 1.5, "映像と声のずれ")
+        let spoken = try await server.requests("/audio_query").compactMap { ($0["query"] as? [String: String])?["text"] }
+        XCTAssertTrue(spoken.contains("まず、エヌピーエムでパッケージを追加します。"), "読み方を直してから渡す: \(spoken)")
+    }
+
+    func testTranslatesAForeignVideo() async throws {
+        deepLKey = "secret:fx"
+        makeController()
+        open("dubbed00001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        XCTAssertEqual(controller.source, "自動字幕（英語）をDeepLで翻訳")
+        XCTAssertEqual(controller.script.first?.lines?.first?.text, "今日は、Reactの新しいコンパイラーを紹介します。")
+        let saved = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertEqual(saved, ["dubbed00001.json"])
+    }
+
+    func testUsesYouTubeTranslationWithoutAKey() async throws {
+        makeController()
+        open("english0001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        XCTAssertEqual(controller.source, "自動字幕（英語）をYouTubeが自動翻訳")
+        XCTAssertEqual(controller.script.first?.lines?.first?.text, "今日は、Reactの新しいコンパイラーを紹介します。")
+    }
+
+    func testLeavesVideosWithoutCaptionsAlone() async throws {
+        makeController()
+        open("nocaptions1")
+        await wait { if case .failed = controller.status { return true } else { return false } }
+        await wait(5, "元の音に戻る") { try await !isMuted() }
+        XCTAssertEqual(output.count, 0)
+    }
+
+    func testSwitchingOffAndOn() async throws {
+        makeController(speed: 1)
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        controller.isOn = false
+        await wait(5, "元の音に戻る") { try await !isMuted() }
+        XCTAssertEqual(controller.status, .off)
+        // 続けて切り替えても、元の音と声が重ならない
+        controller.isOn = true
+        controller.isOn = false
+        controller.isOn = true
+        await wait(20, "もう一度読む") { controller.status == .running(.speaking) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let muted = try await isMuted()
+        XCTAssertTrue(muted)
+    }
+
+    func testFollowsToTheNextVideoAndPastTheAdvert() async throws {
+        makeController(speed: 1)
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        _ = try await script("document.querySelector('nav a:nth-child(5)').click()")
+        await wait(5, "広告") { controller.status == .running(.advert) }
+        let muted = try await isMuted()
+        XCTAssertFalse(muted, "広告の音は消さない")
+        await wait(20, "広告の後に読む") { controller.status == .running(.speaking) }
+        XCTAssertEqual(controller.title, "広告から始まる動画")
+        _ = try await script("history.back()")
+        await wait(20, "戻った動画を読む") { controller.title == "Reactの新しいコンパイラーを試す" && controller.status == .running(.speaking) }
+    }
+
+    func testStartsWhenTheEngineStarts() async throws {
+        makeController(engine: URL(string: "http://127.0.0.1:9"))
+        open("japanese001")
+        await wait { controller.status == .failed(Problem("VOICEVOXが起動していません", .openEngine(.voicevox))) }
+        controller.setAddress(server.address.absoluteString, of: .voicevox)
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+    }
+
+    func testChangingTheVoiceWhileReading() async throws {
+        makeController(speed: 1)
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) && controller.voices.count > 5 }
+        controller.voice = controller.voices.first { $0.speaker == "青山龍星" }!
+        controller.speed = 1.5
+        controller.tuning.pitch = -0.05
+        let count = output.count
+        await wait(10, "新しい声で読み直す") { output.count > count }
+        let last = try await server.requests("/synthesis").last
+        XCTAssertEqual((last?["query"] as? [String: String])?["speaker"], "13")
+        XCTAssertEqual((last?["body"] as? [String: Any])?["speedScale"] as? Double, 1.5)
+        XCTAssertEqual((last?["body"] as? [String: Any])?["pitchScale"] as? Double, -0.05)
+        // 選んだ内容は、次に開いたときも残る
+        let next = DubController(stage: stage, output: SilentOutput(), sampleOutput: SilentOutput(),
+                                 defaults: UserDefaults(suiteName: "koekae-tests")!, cacheFolder: folder)
+        XCTAssertEqual(next.voice.speaker, "青山龍星")
+        XCTAssertEqual(next.speed, 1.5)
+        XCTAssertEqual(next.tuning.pitch, -0.05)
+    }
+
+    func testRealSound() async throws {
+        let audio = try await VoiceEngine(.voicevox, address: server.address).speak("音の確認", voice: .standard, speed: 1, tuning: Tuning())
+        let output = AudioOutput()
+        let length: Double
+        do { length = try output.start(audio) } catch { throw XCTSkip("このMacには音の出力先が無い") }
+        XCTAssertEqual(length, 0.64, accuracy: 0.1)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        output.pause()
+        let position = output.position
+        XCTAssertGreaterThan(position, 0.05)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(output.position, position, accuracy: 0.02)
+        XCTAssertFalse(output.hasFinished)
+        output.resume()
+        await wait(3, "鳴り終わる") { output.hasFinished }
+        XCTAssertEqual(output.position, length, accuracy: 0.01)
+    }
+}
