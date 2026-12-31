@@ -197,7 +197,7 @@ import XCTest
         makeController()
         open("nocaptions1")
         await wait { if case .failed = controller.status { return true } else { return false } }
-        await wait(5, "元の音に戻る") { try await !isMuted() }
+        try await wait(5, "元の音に戻る") { try await !isMuted() }
         XCTAssertEqual(output.count, 0)
     }
 
@@ -206,7 +206,7 @@ import XCTest
         open("japanese001")
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
         controller.isOn = false
-        await wait(5, "元の音に戻る") { try await !isMuted() }
+        try await wait(5, "元の音に戻る") { try await !isMuted() }
         XCTAssertEqual(controller.status, .off)
         // 続けて切り替えても、元の音と声が重ならない
         controller.isOn = true
