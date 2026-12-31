@@ -226,6 +226,30 @@ import XCTest
         XCTAssertEqual(output.count, 0)
     }
 
+    func testSampleTellsWhyThereIsNoSound() async throws {
+        makeController(engine: URL(string: "http://127.0.0.1:9"))
+        controller.playSample()
+        await wait { controller.sampleProblem?.remedy == .openEngine(.voicevox) }
+        controller.setAddress(server.address.absoluteString, of: .voicevox)
+        controller.playSample()
+        await wait { controller.sampleProblem == nil }
+    }
+
+    func testAsksForAnotherVoiceWhenItIsMissing() async throws {
+        let missing = Voice(engine: .voicevox, styleID: 999, speaker: "古い版に無い声", style: "ノーマル")
+        defaults.set(try JSONEncoder().encode(missing), forKey: "voice")
+        makeController()
+        open("japanese001")
+        await wait(20, "声が無いと知らせる") {
+            if case .failed(let problem) = controller.status { return problem.remedy == .chooseVoice }
+            return false
+        }
+        let muted = try await isMuted()
+        XCTAssertFalse(muted, "元の音声に戻す")
+        controller.voice = .standard
+        await wait(20, "選び直した声で読む") { controller.status == .running(.speaking) }
+    }
+
     func testGivesUpOnVideosThatCannotBePlayed() async throws {
         DubController.patience = 1
         defer { DubController.patience = 10 }

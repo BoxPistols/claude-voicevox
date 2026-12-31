@@ -22,6 +22,8 @@ import Foundation
     @Published public private(set) var script: [Passage] = []
     @Published public private(set) var current: LineID?
     @Published public private(set) var voices: [Voice] = []
+    /// 「試しに聴く」で声が出なかった理由
+    @Published public private(set) var sampleProblem: Problem?
 
     // MARK: 利用者が選ぶもの
 
@@ -140,11 +142,13 @@ import Foundation
         let speak = speaker()
         Task {
             do {
+                try await checkVoice()
                 let audio = try await speak(line ?? "この声で動画を読みます。ReactやTypeScriptの話も、聞き取りやすいですか。")
                 _ = try sampleOutput.start(audio)
-            } catch let problem as Problem {
-                if status == .off || status == .waiting { status = .failed(problem) }
-            } catch {}
+                sampleProblem = nil
+            } catch {
+                sampleProblem = error as? Problem ?? Problem("この声では読めませんでした")
+            }
         }
     }
 
@@ -174,6 +178,18 @@ import Foundation
 
     private func engine(_ kind: EngineKind) -> VoiceEngine { VoiceEngine(kind, address: address(of: kind)) }
 
+    /// 声のアプリの版が古いと、選んである声が入っていないことがある。
+    private func checkVoice() async throws {
+        let voice = voice
+        func isMissing() -> Bool { voices.contains { $0.engine == voice.engine } && !voices.contains { $0.id == voice.id } }
+        guard isMissing() else { return }
+        await loadVoices()
+        if isMissing() {
+            let app = voice.engine.name
+            throw Problem("今の\(app)に「\(voice.name)」が入っていません。\(app)を新しくするか、別の声を選んでください", .chooseVoice)
+        }
+    }
+
     private func speaker() -> (String) async throws -> Data {
         let engine = engine(voice.engine), voice = voice, speed = speed, tuning = tuning, words = Readings(custom: readings)
         return { try await engine.speak(words.apply(to: $0), voice: voice, speed: speed, tuning: tuning) }
@@ -187,7 +203,11 @@ import Foundation
             guard !Task.isCancelled else { return }
             session?.silentRate = speed
             session?.change(speak: speaker())
-            if !isPlaying { playSample() }
+            if case .failed(let problem) = status, problem.remedy == .chooseVoice {
+                givenUp = nil // 選び直した声で、止まっていた動画を始める
+            } else if !isPlaying {
+                playSample()
+            }
         }
     }
 
@@ -268,6 +288,7 @@ import Foundation
             if !video.isPlayable { throw Problem("再生できない動画です。ページの案内を見てください", .retry) }
             if video.isLive { throw Problem("ライブ配信は読めません。録画に字幕が付くと読めます") }
             try await wake(engine(voice.engine))
+            try await checkVoice()
             let (passages, translate) = try await prepareScript(of: video)
             try Task.checkCancellation()
             // 準備の間に進んだ分を戻して、最初の文から読む

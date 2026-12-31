@@ -124,10 +124,13 @@ public struct VoiceEngine: Sendable {
             throw Problem("\(kind.name)に接続できません", .openEngine(kind))
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw EngineRejected(status: status) }
+        guard status == 200 else { throw EngineRejected(kind: kind, status: status) }
         return data
     }
 }
 
 /// エンジンが読めなかった文。その文だけ飛ばして続ける。
-struct EngineRejected: Error { let status: Int }
+struct EngineRejected: Error {
+    let kind: EngineKind
+    let status: Int
+}

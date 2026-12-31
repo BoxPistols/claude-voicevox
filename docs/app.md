@@ -85,6 +85,7 @@ javascript:location.href='koekae:'+location.href
 | 表示・症状 | 対処 |
 | --- | --- |
 | VOICEVOXが起動していません | 「VOICEVOXを開く」を押す。開いた後は自動で続く |
+| 今のVOICEVOXに「里石ユカ」が入っていません | [VOICEVOX](https://voicevox.hiroshiba.jp/)を新しい版にするか、別の声を選ぶ |
 | 字幕を読み込めませんでした | 「もう一度」を押す。続くときは、YouTubeのページの作りが変わった可能性がある |
 | YouTubeの自動翻訳が混み合っています | 時間をおくか、DeepLのAPIキーを登録する |
 | Claude Codeの読み上げと声が重なる | このアプリは`vv`の順番待ちに加わらない。動画を見る間は、ターミナルで`vv off`にする |

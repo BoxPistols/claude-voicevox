@@ -31,3 +31,6 @@ shoot nocaptions "/watch?v=nocaptions1" 8
 shoot off "/watch?v=japanese001" 8 -isOn NO
 shoot wide "/watch?v=english0001" 12 -showsPanel NO
 shoot noengine "/watch?v=japanese001" 10 -voicevoxAddress http://127.0.0.1:9
+# 古い版のVOICEVOXに、選んである声が無い場合
+missing=$(printf '{"engine":"voicevox","styleID":999,"speaker":"里石ユカ","style":"つぼみ"}' | xxd -p | tr -d '\n')
+shoot novoice "/watch?v=japanese001" 8 -voice "<$missing>"

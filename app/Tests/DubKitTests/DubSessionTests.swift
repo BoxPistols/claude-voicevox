@@ -307,12 +307,21 @@ final class DubSessionTests: XCTestCase {
 
     func testUnreadableLineIsSkipped() async {
         make(evenScript(4), speak: { text in
-            if text.hasPrefix("文1") { throw EngineRejected(status: 422) }
+            if text.hasPrefix("文1") { throw EngineRejected(kind: .voicevox, status: 422) }
             return Data("1.5 \(text)".utf8)
         })
         await session.begin()
         await play(30) { session.phase == .finished }
         XCTAssertEqual(output.spoken.map { String($0.prefix(2)) }, ["文0", "文2", "文3"])
+    }
+
+    func testStopsWithAReasonWhenNothingCanBeRead() async {
+        make(evenScript(8), speak: { _ in throw EngineRejected(kind: .voicevox, status: 500) })
+        await session.begin()
+        await play(30) { if case .failed = session.phase { return true } else { return session.phase == .finished } }
+        guard case .failed(let problem) = session.phase else { return XCTFail("\(session.phase)") }
+        XCTAssertEqual(problem.remedy, .chooseVoice)
+        XCTAssertFalse(stage.isTaken, "元の音声に戻す")
     }
 
     func testChangingTheVoiceReadsTheLineAgain() async {

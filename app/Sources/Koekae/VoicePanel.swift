@@ -37,6 +37,16 @@ struct VoicePanel: View {
                     Text(controller.voice.name).font(.title3.weight(.semibold))
                     Spacer()
                     Button("試しに聴く", systemImage: "play.circle") { controller.playSample() }
+                        .disabled(controller.isPlaying) // 動画を読む声と重なる
+                }
+                if let problem = controller.sampleProblem {
+                    HStack {
+                        Label(problem.message, systemImage: "exclamationmark.triangle").font(.callout)
+                        Spacer()
+                        if case .openEngine(let kind) = problem.remedy, kind.installedApp != nil {
+                            Button("\(kind.name)を開く") { open(kind) }
+                        }
+                    }
                 }
                 TuningSlider(name: "速さ", value: $controller.speed, range: DubController.speeds, step: 0.1, format: "%.1f倍")
                 TuningSlider(name: "高さ", value: $controller.tuning.pitch, range: Tuning.pitchRange, step: 0.01, format: "%+.2f")

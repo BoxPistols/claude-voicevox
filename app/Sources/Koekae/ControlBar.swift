@@ -51,7 +51,7 @@ struct ControlBar: View {
         .disabled(controller.script.isEmpty)
     }
 
-    private var status: some View { StatusLine(controller: controller) }
+    private var status: some View { StatusLine(controller: controller, showVoices: showVoices) }
 
     @ViewBuilder private var speaking: some View {
         Button(controller.voice.name, systemImage: "person.wave.2", action: showVoices)
@@ -70,6 +70,7 @@ struct ControlBar: View {
 /// 今していることを1行で伝える。止まったときは、次にできる操作も出す。
 private struct StatusLine: View {
     @ObservedObject var controller: DubController
+    let showVoices: () -> Void
     @Environment(\.openSettings) private var openSettings
     @AppStorage("settingsTab") private var settingsTab = SettingsTab.translation
 
@@ -123,6 +124,8 @@ private struct StatusLine: View {
                 } else {
                     Link("\(kind.name)を入手する", destination: kind.website)
                 }
+            case .chooseVoice?:
+                Button("声を選ぶ", action: showVoices)
             case .openTranslationSettings?:
                 Button("翻訳の設定を開く") {
                     settingsTab = .translation

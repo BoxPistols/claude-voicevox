@@ -84,6 +84,8 @@ public final class DubSession {
 
     private var audio: [LineID: Data] = [:]
     private var unreadable: Set<LineID> = []
+    /// 続けて読めなかった文の数
+    private var rejections = 0
     private var making: LineID?
     private var translating: Set<Int> = []
     /// 声を変えたとき、前の声で作りかけていたものを捨てるための番号
@@ -153,6 +155,7 @@ public final class DubSession {
         generation += 1
         audio = [:]
         unreadable = []
+        rejections = 0
         making = nil
         if let line = speaking?.line {
             output.stop()
@@ -469,9 +472,18 @@ public final class DubSession {
             guard let self, self.generation == generation else { return }
             self.making = nil
             switch result {
-            case .success(let data): self.audio[line.id] = data
-            case .failure(is EngineRejected): self.unreadable.insert(line.id)
-            case .failure(let error): await self.fail(error)
+            case .success(let data):
+                self.audio[line.id] = data
+                self.rejections = 0
+            case .failure(let error as EngineRejected):
+                self.unreadable.insert(line.id)
+                self.rejections += 1
+                // 続けて読めないのは、文のせいではない
+                if self.rejections == 3 {
+                    await self.fail(Problem("\(error.kind.name)で声を作れません。\(error.kind.name)を開き直すか、別の声を選んでください", .chooseVoice))
+                }
+            case .failure(let error):
+                await self.fail(error)
             }
         }
     }

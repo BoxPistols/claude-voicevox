@@ -5,6 +5,7 @@ public struct Problem: LocalizedError, Equatable, Sendable {
     public enum Remedy: Equatable, Sendable {
         case retry
         case openEngine(EngineKind)
+        case chooseVoice
         case openTranslationSettings
     }
     public var message: String
