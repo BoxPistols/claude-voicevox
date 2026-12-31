@@ -198,7 +198,7 @@ import Foundation
         return { [weak self] text in
             let started = Date()
             let audio = try await engine.speak(words.apply(to: text), voice: voice, speed: speed, tuning: tuning)
-            await self?.noteSpeed(of: text, Date().timeIntervalSince(started))
+            self?.noteSpeed(of: text, Date().timeIntervalSince(started))
             return audio
         }
     }

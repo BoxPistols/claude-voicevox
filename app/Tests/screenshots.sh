@@ -27,6 +27,7 @@ shoot() {
 shoot home / 8
 shoot script "/watch?v=japanese001" 14 -panel 台本
 shoot voice "/watch?v=japanese001" 14 -panel 声
+shoot dark "/watch?v=japanese001" 14 -panel 台本 -appearance ダーク
 shoot nocaptions "/watch?v=nocaptions1" 8
 shoot off "/watch?v=japanese001" 8 -isOn NO
 shoot wide "/watch?v=english0001" 12 -showsPanel NO

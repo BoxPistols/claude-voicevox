@@ -41,3 +41,17 @@ jobs:
         with:
           name: screenshots
           path: screenshots
+      # 確認中だけ: 設定の画面も撮り、写真をログに出す
+      - name: 確認用
+        if: ${{ !cancelled() }}
+        run: |
+          python3 app/Tests/StandIn/server.py 8765 >/dev/null 2>&1 &
+          sleep 2
+          open -n app/.build/Koekae.app --args -homePage http://127.0.0.1:8765/ -voicevoxAddress http://127.0.0.1:8765 -aivisAddress http://127.0.0.1:9 -settingsTab display -AppleLanguages '(ja)'
+          sleep 8
+          osascript -e 'tell application "Koekae" to activate' -e 'delay 1' -e 'tell application "System Events" to keystroke "," using command down' || true
+          sleep 3
+          screencapture -x screenshots/settings.png
+          pkill -x Koekae || true
+          cd screenshots
+          for f in *.png; do sips -Z 1000 -s format jpeg -s formatOptions 60 "$f" --out "${f%.png}.jpg" >/dev/null; echo "BEGIN ${f%.png}"; base64 -b 160 -i "${f%.png}.jpg"; echo END; done

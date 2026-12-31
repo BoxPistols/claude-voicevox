@@ -1,7 +1,7 @@
-# 声替え（YouTubeを別の声で聴くMacアプリ）
+# 声替え（Mac版）
 
-YouTubeのページをアプリの中に開き、元の音を消して、選んだ声で読み直します。
-映像の速さを声に合わせるので、画面と話の内容がずれません。
+YouTubeのページをアプリの中に開き、元の音を消して、選んだ声で読み直すMacアプリです。
+映像の速さを声に合わせるので、画面と話の内容がずれません。iPhoneで聴くには[iPhone版](iphone.md)を使います。
 
 ![左にYouTubeのページ、右に台本、下に操作が並ぶ画面](images/app.webp)
 
@@ -13,7 +13,7 @@ YouTubeのページをアプリの中に開き、元の音を消して、選ん�
 | 海外の動画 | 字幕をDeepLで話し言葉に訳したもの。キーが無ければYouTubeの自動翻訳 |
 | 日本語の自動吹き替えが付いた動画 | 吹き替えは使わず、元の言語の字幕から訳したもの |
 
-音声ファイルに保存するときと、iPhoneで聴くときは、ターミナルの[vv yt](youtube.md)を使います。
+音声ファイルに保存するときは、ターミナルの[vv yt](youtube.md)を使います。
 
 ## 入れ方
 
@@ -49,6 +49,7 @@ cd claude-voicevox
 | 用語の読み方を直す | 設定（⌘,）の「読み方」 |
 | 抑揚の違う声を試す | [AivisSpeech](https://aivis-project.com/)も入れると、その声が一覧に加わる |
 | 元の音声と聴き比べる | 「この声で聴く」を切り替える（⌘K） |
+| 画面の明るさを変える | 設定（⌘,）の「表示」 |
 
 | キー | 動き |
 | --- | --- |
@@ -104,23 +105,9 @@ javascript:location.href='koekae:'+location.href
 - 作った声も保存しない。残すのはDeepLの訳文だけ
 - 私的使用のための複製と翻訳は、[著作権法](https://laws.e-gov.go.jp/law/345AC0000000048/)の第30条第1項と第47条の6第1項で認められている
 - 一方で、[YouTubeの利用規約](https://www.youtube.com/static?template=terms&hl=ja&gl=JP)は、サービスの改変や自動化された手段でのアクセスを制限している。別の声で聴く使い方が規約上認められるかは、はっきりしない
-- 読み上げた音声の録音を公開するときは、動画の権利者の許可と、声のクレジット（例: `VOICEVOX:里石ユカ`）が要る
+- 読み上げた音声の録音を公開するときは、動画の権利者の許可と、声のクレジット（例: `VOICEVOX:里石ユカ（つぼみ）`）が要る
 
 App Storeでは配布できません。[審査の基準](https://developer.apple.com/app-store/review/guidelines/)が、YouTubeなどの内容を許可なく変換するアプリを認めていないためです。
-
-## iPhoneで使うには
-
-YouTubeアプリの音声は、ほかのアプリからは差し替えられません。
-Macと同じく、自分のiPhoneに入れるアプリの中でYouTubeのページを開く形になります。
-
-| 部分 | 状態 |
-| --- | --- |
-| 字幕の取得、文への区切り、翻訳、映像と声の同期 | Mac版と共通。iPhone向けの組み立てを確認済み |
-| 声を作る部分 | 未着手。iPhone用の[VOICEVOX CORE](https://github.com/VOICEVOX/voicevox_core)を組み込めば、Mac無しでも動く見込み。速さは実機で測る必要がある |
-| 画面 | 未着手 |
-
-- YouTubeアプリの「共有」から、見ている動画を開けるようにする
-- iPhoneに入れるには、MacのXcodeが要る。無料のApple Accountで入れたアプリは[7日で使えなくなり](https://developer.apple.com/support/compare-memberships/)、入れ直しが要る
 
 ## 仕組み
 
@@ -128,6 +115,7 @@ Macと同じく、自分のiPhoneに入れるアプリの中でYouTubeのペー�
 app/Sources/DubKit      字幕を文に区切る、訳す、声を作る、映像と声を合わせる。画面を持たない
 app/Sources/DubPlayer   YouTubeのページの操作（page.js）、声の再生、全体の進行。iPhoneと共通
 app/Sources/Koekae      Macの画面
+app/ios                 iPhone版
 app/Tests/StandIn       VOICEVOX・DeepL・動画のページの身代わり。テストは外部と通信しない
 ```
 
