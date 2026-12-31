@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(captions("ja" if query.get("tlang") == "ja" else query.get("lang", "ja")))
         if url.path in ("/", "/watch", "/results"):
             return self.reply((HERE / "watch.html").read_bytes(), "text/html; charset=utf-8")
-        if url.path in ("/video.mp4", "/parts.mp4", "/parts-audio.mp4"):
+        if url.path in ("/video.mp4", "/parts-video.mp4", "/parts-audio.mp4"):
             return self.video(url.path[1:])
         self.reply({}, code=404)
 

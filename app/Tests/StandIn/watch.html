@@ -69,18 +69,20 @@
   })
   button.onclick = () => player.toggleSubtitles()
 
-  // YouTubeと同じく、小分けのデータをつないで再生する。window.plainのときは、ファイルをそのまま再生する
+  // YouTubeと同じく、映像と音声を別々に受け取り、つないで再生する。window.plainのときは、1つのファイルをそのまま再生する
   const load = () => {
     if (window.plain) { video.src = '/video.mp4'; return }
     const source = new MediaSource()
     video.src = URL.createObjectURL(source)
     source.onsourceopen = async () => {
-      const sound = location.search.includes('sound=1')
-      const buffer = source.addSourceBuffer(`video/mp4; codecs="avc1.4d401f${sound ? ', mp4a.40.2' : ''}"`)
-      const data = await (await fetch(sound ? '/parts-audio.mp4' : '/parts.mp4')).arrayBuffer()
-      if (source.readyState !== 'open') return
-      buffer.onupdateend = () => { if (source.readyState === 'open') source.endOfStream() }
-      buffer.appendBuffer(data)
+      const parts = [['/parts-video.mp4', 'video/mp4; codecs="avc1.4d401f"'], ['/parts-audio.mp4', 'audio/mp4; codecs="mp4a.40.2"']]
+      const buffers = parts.map(([, type]) => source.addSourceBuffer(type))
+      await Promise.all(parts.map(async ([address], i) => {
+        const data = await (await fetch(address)).arrayBuffer()
+        if (source.readyState !== 'open') return // 別の動画へ移った
+        await new Promise((done) => { buffers[i].onupdateend = done; buffers[i].appendBuffer(data) })
+      }))
+      if (source.readyState === 'open') source.endOfStream()
     }
   }
 

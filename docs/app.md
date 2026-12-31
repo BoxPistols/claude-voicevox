@@ -136,5 +136,5 @@ app/Tests/StandIn       VOICEVOX・DeepL・動画のページの身代わり。�
 swift test --package-path app
 ```
 
-試験は、身代わりのページを相手に行います。
+試験にはXcodeが要ります。身代わりのページを相手に行います。
 YouTubeの利用規約が自動化された手段でのアクセスを制限しているため、本物のページは自動では試していません。

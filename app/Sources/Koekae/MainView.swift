@@ -15,7 +15,69 @@ struct MainView: View {
     @Local private var addressIsWrong = false
     @FocusState private var addressIsFocused: Bool
 
+    // 並びの見比べ (後で1つに決める)
+    private let layout = UserDefaults.standard.integer(forKey: "layout")
+
     var body: some View {
+        Group {
+            switch layout {
+            case 1:
+                content.inspector(isPresented: $showsPanel) { inspector }
+                    .toolbar {
+                        navigation
+                        ToolbarItem(placement: .principal) { addressField }
+                        ToolbarItem(placement: .primaryAction) { panelButton }
+                    }
+            case 2:
+                content.inspector(isPresented: $showsPanel) { inspector }
+                    .toolbar {
+                        navigation
+                        ToolbarItem(placement: .navigation) { addressField }
+                        ToolbarItem(placement: .primaryAction) { panelButton }
+                    }
+            case 3:
+                HStack(spacing: 0) {
+                    content
+                    if showsPanel {
+                        Divider()
+                        PanelView(controller: controller, panel: $panel).frame(width: 340)
+                    }
+                }
+                .toolbar {
+                    navigation
+                    ToolbarItem(placement: .principal) { addressField }
+                    ToolbarItem(placement: .primaryAction) { panelButton }
+                }
+            case 4:
+                NavigationStack {
+                    content.toolbar {
+                        navigation
+                        ToolbarItem(placement: .principal) { addressField }
+                    }
+                }
+                .inspector(isPresented: $showsPanel) {
+                    inspector.toolbar {
+                        Spacer()
+                        panelButton
+                    }
+                }
+            default:
+                content.inspector(isPresented: $showsPanel) {
+                    inspector.toolbar {
+                        Spacer()
+                        panelButton
+                    }
+                }
+                .toolbar {
+                    navigation
+                    ToolbarItem(placement: .principal) { addressField }
+                }
+            }
+        }
+        .onChange(of: model.addressRequests) { addressIsFocused = true }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             WebPage(webView: stage.webView)
                 .overlay { if stage.loadingFailed { offline } }
@@ -25,24 +87,23 @@ struct MainView: View {
                 showsPanel = true
             }
         }
-        .inspector(isPresented: $showsPanel) {
-            PanelView(controller: controller, panel: $panel)
-                .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
-                .toolbar {
-                    Spacer()
-                    Button("台本と声", systemImage: "sidebar.right") { showsPanel.toggle() }
-                        .help("台本と声のパネルを出す・しまう")
-                }
+    }
+
+    private var inspector: some View {
+        PanelView(controller: controller, panel: $panel).inspectorColumnWidth(min: 280, ideal: 340, max: 520)
+    }
+
+    private var panelButton: some View {
+        Button("台本と声", systemImage: "sidebar.right") { showsPanel.toggle() }
+            .help("台本と声のパネルを出す・しまう")
+    }
+
+    @ToolbarContentBuilder private var navigation: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button("戻る", systemImage: "chevron.left") { stage.webView.goBack() }.disabled(!stage.canGoBack)
+            Button("進む", systemImage: "chevron.right") { stage.webView.goForward() }.disabled(!stage.canGoForward)
+            Button("再読み込み", systemImage: "arrow.clockwise") { stage.reload() }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button("戻る", systemImage: "chevron.left") { stage.webView.goBack() }.disabled(!stage.canGoBack)
-                Button("進む", systemImage: "chevron.right") { stage.webView.goForward() }.disabled(!stage.canGoForward)
-                Button("再読み込み", systemImage: "arrow.clockwise") { stage.reload() }
-            }
-            ToolbarItem(placement: .principal) { addressField }
-        }
-        .onChange(of: model.addressRequests) { addressIsFocused = true }
     }
 
     private var addressField: some View {

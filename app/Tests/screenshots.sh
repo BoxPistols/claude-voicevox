@@ -31,10 +31,7 @@ shoot nocaptions "/watch?v=nocaptions1" 8
 shoot off "/watch?v=japanese001" 8 -isOn NO
 shoot wide "/watch?v=english0001" 12 -showsPanel NO
 shoot noengine "/watch?v=japanese001" 10 -voicevoxAddress http://127.0.0.1:9
-# 切り分け
-shoot offsound "/watch?v=japanese001&sound=1" 8 -isOn NO
-for n in "" "&sound=1"; do
-  open -a Safari "http://127.0.0.1:8765/watch?v=japanese001$n"; sleep 9
-  screencapture -x "$OUT/safari${n:+sound}.png"
+for n in 0 1 2 3 4; do
+  shoot "layout$n" "/watch?v=nocaptions1" 5 -layout $n -showsPanel YES
+  shoot "layout${n}closed" "/watch?v=nocaptions1" 5 -layout $n -showsPanel NO
 done
-system_profiler SPAudioDataType | head -40
