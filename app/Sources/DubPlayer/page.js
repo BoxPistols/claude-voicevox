@@ -87,7 +87,7 @@
 
   // MARK: 再生
 
-  let taken = null // 声を替えている間だけ、元の音と速さを覚えておく
+  let taken = null // 声を替えている間だけ、元の速さを覚えておく
   let rate = 1
   let seeks = 0
   let lastTime = 0
@@ -141,14 +141,15 @@
     take() {
       const element = video()
       if (!element) return
-      taken ??= { muted: element.muted, rate: element.playbackRate }
+      taken ??= { rate: element.playbackRate }
       rate = 1
       apply()
     },
     release() {
       const element = video()
       if (taken && element) {
-        element.muted = taken.muted
+        // 前に消音で終わっていても、元の音声が必ず聞こえるようにする
+        element.muted = false
         element.playbackRate = taken.rate
       }
       taken = null

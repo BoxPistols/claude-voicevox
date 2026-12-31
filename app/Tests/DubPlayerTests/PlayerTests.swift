@@ -40,6 +40,9 @@ import XCTest
     private var controller: DubController!
     private var folder: URL!
     private var deepLKey: String?
+    /// 試験を同時に動かしても混ざらないよう、設定の置き場所を分ける
+    private let suite = "koekae-tests-\(UUID().uuidString)"
+    private lazy var defaults = UserDefaults(suiteName: suite)!
 
     override func setUp() async throws {
         server = try StandIn()
@@ -57,12 +60,11 @@ import XCTest
         stage.webView.stopLoading()
         window.close()
         server.stop()
+        defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
     }
 
     private func makeController(speed: Double = 2, engine: URL? = nil) {
-        let defaults = UserDefaults(suiteName: "koekae-tests")!
-        defaults.removePersistentDomain(forName: "koekae-tests")
         defaults.set(speed, forKey: "speed")
         defaults.set((engine ?? server.address).absoluteString, forKey: "voicevoxAddress")
         defaults.set("http://127.0.0.1:9", forKey: "aivisAddress")
@@ -115,7 +117,7 @@ import XCTest
     func testMovesThePlayerAndGivesItBack() async throws {
         open("japanese001")
         await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
-        await stage.take()
+        await stage.takeOver()
         await stage.setRate(2)
         var muted = try await isMuted(), rate = try await script("video.playbackRate") as? Double
         XCTAssertTrue(muted)
@@ -142,7 +144,7 @@ import XCTest
     func testKeepsPlayingBehindOtherWindows() async throws {
         open("japanese001")
         await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
-        await stage.take()
+        await stage.takeOver()
         window.orderOut(nil)
         let before = await stage.state()?.time ?? 0
         try await Task.sleep(nanoseconds: 3_000_000_000)
@@ -205,6 +207,26 @@ import XCTest
         XCTAssertEqual(output.count, 0)
     }
 
+    func testGivesUpOnVideosThatCannotBePlayed() async throws {
+        DubController.patience = 1
+        defer { DubController.patience = 10 }
+        makeController()
+        open("restricted1")
+        await wait { if case .failed = controller.status { return true } else { return false } }
+        open("japanese001")
+        await wait(20, "別の動画は読める") { controller.status == .running(.speaking) }
+    }
+
+    func testLeavesThePageAudibleWhenQuitting() async throws {
+        makeController(speed: 1)
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        await controller.finish()
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let muted = try await isMuted()
+        XCTAssertFalse(muted)
+    }
+
     func testSwitchingOffAndOn() async throws {
         makeController(speed: 1)
         open("japanese001")
@@ -259,7 +281,7 @@ import XCTest
         XCTAssertEqual((last?["body"] as? [String: Any])?["pitchScale"] as? Double, -0.05)
         // 選んだ内容は、次に開いたときも残る
         let next = DubController(stage: stage, output: SilentOutput(), sampleOutput: SilentOutput(),
-                                 defaults: UserDefaults(suiteName: "koekae-tests")!, cacheFolder: folder)
+                                 defaults: defaults, cacheFolder: folder)
         XCTAssertEqual(next.voice.speaker, "青山龍星")
         XCTAssertEqual(next.speed, 1.5)
         XCTAssertEqual(next.tuning.pitch, -0.05)

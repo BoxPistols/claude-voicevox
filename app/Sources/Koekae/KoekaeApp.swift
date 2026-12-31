@@ -3,6 +3,7 @@ import DubPlayer
 import SwiftUI
 
 @main struct KoekaeApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @StateObject private var model = AppModel()
 
     var body: some Scene {
@@ -10,12 +11,32 @@ import SwiftUI
             MainView(model: model, stage: model.stage, controller: model.controller)
                 .frame(minWidth: 860, minHeight: 520)
                 .onOpenURL { model.open(link: $0) }
+                .onAppear { delegate.controller = model.controller }
         }
         .defaultSize(width: 1380, height: 840)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands { MainCommands(model: model, stage: model.stage, controller: model.controller) }
 
         Settings { SettingsView(controller: model.controller) }
+    }
+}
+
+@MainActor private final class AppDelegate: NSObject, NSApplicationDelegate {
+    var controller: DubController?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let controller else { return .terminateNow }
+        self.controller = nil
+        Task {
+            await controller.finish()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        // ページが応答しなくなっていても、1秒で終える
+        Task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 

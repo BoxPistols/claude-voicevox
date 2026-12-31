@@ -2,46 +2,68 @@ import DubKit
 import DubPlayer
 import SwiftUI
 
-/// 画面の下の操作。左から、声の切り替え、文の移動、今の様子、声と速さ。
+/// 画面の下の操作。左から、声の切り替え、文の移動、今の様子、声と速さ。幅が狭いときは、今の様子を上の段に分ける。
 struct ControlBar: View {
     @ObservedObject var controller: DubController
     let showVoices: () -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
-            Toggle("この声で聴く", isOn: $controller.isOn)
-                .toggleStyle(.switch)
-                .help("入れると、開いた動画を選んだ声で読みます（⌘K）")
-
-            HStack(spacing: 4) {
-                Button("前の文", systemImage: "backward.end.fill") { controller.skip(-1) }
-                Button(controller.isPlaying ? "一時停止" : "再生", systemImage: controller.isPlaying ? "pause.fill" : "play.fill") {
-                    controller.togglePlaying()
-                }
-                .frame(width: 32)
-                Button("次の文", systemImage: "forward.end.fill") { controller.skip(1) }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                listening
+                moving
+                status.frame(minWidth: 260, idealWidth: 260, maxWidth: .infinity, alignment: .leading)
+                speaking
             }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .imageScale(.large)
-            .disabled(controller.script.isEmpty)
-
-            StatusLine(controller: controller)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button(controller.voice.name, systemImage: "person.wave.2", action: showVoices)
-                .help("声を選ぶ")
-            Picker("速さ", selection: $controller.speed) {
-                ForEach(Array(stride(from: 8, through: 20, by: 1)), id: \.self) { step in
-                    Text(verbatim: String(format: "%.1f倍", Double(step) / 10)).tag(Double(step) / 10)
+            VStack(alignment: .leading, spacing: 8) {
+                status.frame(minHeight: 20)
+                HStack(spacing: 16) {
+                    listening
+                    moving
+                    Spacer(minLength: 0)
+                    speaking
                 }
             }
-            .labelsHidden()
-            .fixedSize()
-            .help("話す速さ。映像も声に合わせて速くなります")
         }
         .padding(.horizontal, 16)
-        .frame(height: 52)
+        .padding(.vertical, 8)
+        .frame(minHeight: 52)
+    }
+
+    private var listening: some View {
+        Toggle("この声で聴く", isOn: $controller.isOn)
+            .toggleStyle(.switch)
+            .help("入れると、開いた動画を選んだ声で読みます（⌘K）")
+    }
+
+    private var moving: some View {
+        HStack(spacing: 4) {
+            Button("前の文", systemImage: "backward.end.fill") { controller.skip(-1) }
+            Button(controller.isPlaying ? "一時停止" : "再生", systemImage: controller.isPlaying ? "pause.fill" : "play.fill") {
+                controller.togglePlaying()
+            }
+            .frame(width: 32)
+            Button("次の文", systemImage: "forward.end.fill") { controller.skip(1) }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .imageScale(.large)
+        .disabled(controller.script.isEmpty)
+    }
+
+    private var status: some View { StatusLine(controller: controller) }
+
+    @ViewBuilder private var speaking: some View {
+        Button(controller.voice.name, systemImage: "person.wave.2", action: showVoices)
+            .help("声を選ぶ")
+        Picker("速さ", selection: $controller.speed) {
+            ForEach(Array(stride(from: 8, through: 20, by: 1)), id: \.self) { step in
+                Text(verbatim: String(format: "%.1f倍", Double(step) / 10)).tag(Double(step) / 10)
+            }
+        }
+        .labelsHidden()
+        .frame(width: 84) // 大きさを任せると、macOS 27で「1」までしか見えない
+        .help("話す速さ。映像も声に合わせて速くなります")
     }
 }
 
@@ -91,7 +113,7 @@ private struct StatusLine: View {
 
     private func failed(_ problem: Problem) -> some View {
         HStack(spacing: 10) {
-            Label(problem.message, systemImage: "exclamationmark.triangle").lineLimit(2)
+            Label(problem.message, systemImage: "exclamationmark.triangle").lineLimit(2).help(problem.message)
             switch problem.remedy {
             case .retry?:
                 Button("もう一度") { controller.retry() }

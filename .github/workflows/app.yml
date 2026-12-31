@@ -25,11 +25,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sw_vers && swift --version
-      - run: swift build --build-tests --package-path app
-      - run: swift test --skip-build --package-path app
       - name: iPhone向けにも共通部分を組み立てられるか
         working-directory: app
         run: xcodebuild build -quiet -scheme DubPlayer -destination 'generic/platform=iOS' -derivedDataPath /tmp/ios CODE_SIGNING_ALLOWED=NO
+      - run: swift build --build-tests --package-path app
+      - name: 試験（止まる場所を調べる）
+        timeout-minutes: 6
+        run: |
+          B=$(swift build --show-bin-path --package-path app)/KoekaePackageTests.xctest
+          run() { perl -e 'alarm shift; exec @ARGV' "$1" xcrun xctest -XCTest "$2" "$B" >"/tmp/$3.log" 2>&1; echo "exit $?" >>"/tmp/$3.log"; }
+          run 60 DubKitTests.CaptionTrackTests,DubKitTests.DubSessionTests,DubKitTests.ReadingsTests,DubKitTests.ScriptTests kit &
+          run 60 DubKitTests.NetworkTests net &
+          run 200 DubPlayerTests.PlayerTests player &
+          sleep 45
+          for p in $(pgrep -x xctest); do echo "== sample $p"; sample $p 2 2>/dev/null | sed -n '/Call graph/,/Total number/p' | head -90; done
+          wait
+          for f in kit net player; do echo "==== $f"; cat /tmp/$f.log; done
+          ! grep -L "^exit 0" /tmp/kit.log /tmp/net.log /tmp/player.log | grep .
 
   # Xcodeを入れていないMacと同じ条件で組み立て、身代わりのページで動かして画面を撮る
   app:

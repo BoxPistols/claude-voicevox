@@ -85,7 +85,7 @@ public struct Video: Equatable, Decodable, Sendable {
     }
 
     public func state() async -> VideoState? { await ask("state()") }
-    public func take() async { await tell("take()") }
+    public func takeOver() async { await tell("take()") }
     public func release() async { await tell("release()") }
     public func setRate(_ rate: Double) async { await tell("setRate(value)", ["value": rate]) }
     public func setPlaying(_ playing: Bool) async { await tell("setPlaying(value)", ["value": playing]) }

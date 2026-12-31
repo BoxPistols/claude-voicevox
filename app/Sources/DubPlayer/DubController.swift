@@ -68,6 +68,9 @@ import Foundation
     private var givenUp: String?
     private var opened: Set<EngineKind> = []
     private var activity: NSObjectProtocol?
+    /// 動画のページで、動画の情報が届くのを待ち始めた時刻
+    private var waitingSince: Date?
+    static var patience = 10.0
 
     public init(stage: WebStage, output: VoiceOutput? = nil, sampleOutput: VoiceOutput? = nil,
                 defaults: UserDefaults = .standard, cacheFolder: URL? = nil) {
@@ -96,6 +99,13 @@ import Foundation
 
     private func keep(_ value: some Encodable, _ key: String) {
         defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+
+    /// アプリを終える前に呼ぶ。YouTubeが消音のまま覚えないよう、元に戻しておく。
+    public func finish() async {
+        watcher?.cancel()
+        output.stop()
+        await stage.release()
     }
 
     // MARK: 操作
@@ -216,9 +226,24 @@ import Foundation
         guard let video else {
             givenUp = nil
             clear()
-            status = state?.videoID == nil ? .waiting : .loading
+            guard let state, state.videoID != nil else {
+                waitingSince = nil
+                status = .waiting
+                return
+            }
+            let since = waitingSince ?? Date()
+            waitingSince = since
+            if Date().timeIntervalSince(since) < DubController.patience {
+                // 準備の間に元の音が漏れないよう、先に消しておく
+                if !state.isAdvert { await stage.takeOver() }
+                status = .loading
+            } else {
+                await stage.release()
+                status = .failed(Problem("再生できない動画のようです。ページの案内を見てください"))
+            }
             return
         }
+        waitingSince = nil
         // 声のアプリが後から起動したら、続きを始める
         if givenUp == video.id, case .failed(let problem) = status, case .openEngine(let kind) = problem.remedy,
            await engine(kind).isRunning() { givenUp = nil }
@@ -233,10 +258,10 @@ import Foundation
     private func dub(_ video: Video, from beginning: VideoState) async {
         title = video.title
         status = .loading
-        await stage.take()
+        await stage.takeOver()
         do {
-            if !video.isPlayable { throw Problem("この動画は再生できません。ページに出ている案内を確かめてください", .retry) }
-            if video.isLive { throw Problem("ライブ配信は読めません。終わった後の録画なら、字幕が付くと読めます") }
+            if !video.isPlayable { throw Problem("再生できない動画です。ページの案内を見てください", .retry) }
+            if video.isLive { throw Problem("ライブ配信は読めません。録画に字幕が付くと読めます") }
             try await wake(engine(voice.engine))
             let (passages, translate) = try await prepareScript(of: video)
             try Task.checkCancellation()
@@ -296,7 +321,7 @@ import Foundation
     private func prepareScript(of video: Video) async throws -> ([Passage], ((Passage) async throws -> String)?) {
         let key = await deepLKey()
         guard let choice = chooseCaption(from: video.tracks, original: video.originalLanguage, canTranslate: key != nil) else {
-            throw Problem("この動画には字幕がありません。元の音声のまま再生します")
+            throw Problem("字幕が無い動画です。元の音声で流します")
         }
         source = choice.label
         let passages: [Passage]
@@ -324,13 +349,13 @@ import Foundation
                                         translatedTo: choice.route == .youTubeTranslation ? "ja" : nil)
         journal.note("字幕 \(video.tracks.map(\.id)) → \(choice.track.id) \(choice.route) HTTP \(file?.status ?? -1) \(file?.text.utf8.count ?? 0)バイト")
         if file?.status == 429 {
-            throw Problem("YouTubeの自動翻訳が混み合っています。DeepLのAPIキーを登録すると、DeepLで訳せます", .openTranslationSettings)
+            throw Problem("YouTubeの自動翻訳が混み合っています。DeepLでも訳せます", .openTranslationSettings)
         }
         guard let file, file.status == 200, !file.text.isEmpty else { throw Problem("字幕を読み込めませんでした", .retry) }
         let cues = try parseCaptions(json3: Data(file.text.utf8))
         let passages = choice.route == .deepL ? foreignScript(from: cues) : japaneseScript(from: cues)
         journal.note("字幕の区切り \(cues.count) → 段落 \(passages.count)")
-        guard !passages.isEmpty else { throw Problem("字幕に読み上げる文がありません。元の音声のまま再生します") }
+        guard !passages.isEmpty else { throw Problem("字幕に読む文がありません。元の音声で流します") }
         return passages
     }
 

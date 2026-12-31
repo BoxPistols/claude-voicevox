@@ -48,7 +48,7 @@ struct MainView: View {
     private var addressField: some View {
         TextField("YouTubeのURLを貼るか、言葉で探す", text: $address)
             .textFieldStyle(.roundedBorder)
-            .frame(minWidth: 260, idealWidth: 480, maxWidth: 640)
+            .frame(minWidth: 200, idealWidth: 320, maxWidth: 640)
             .focused($addressIsFocused)
             .onSubmit {
                 guard let url = destination(for: address) else {
@@ -77,10 +77,19 @@ struct MainView: View {
 }
 
 /// 動画のページ。
+///
+/// SwiftUIにじかに渡すと、動画を全画面にしたとき白くなる版のmacOSがある (WebKitの不具合300660)。間に1枚はさんで避ける。
 private struct WebPage: NSViewRepresentable {
     let webView: WKWebView
-    func makeNSView(context: Context) -> WKWebView { webView }
-    func updateNSView(_ view: WKWebView, context: Context) {}
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        webView.frame = container.bounds
+        webView.autoresizingMask = [.width, .height]
+        container.addSubview(webView)
+        return container
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
 }
 
 enum Panel: String, CaseIterable {

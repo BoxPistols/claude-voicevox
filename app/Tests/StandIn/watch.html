@@ -36,6 +36,7 @@
     dubbed00001: { title: '自動で吹き替えられた動画', tracks: ['a.ja', 'a.en'], original: 'en' },
     nocaptions1: { title: '字幕の無い動画', tracks: [] },
     advert00001: { title: '広告から始まる動画', tracks: ['a.ja'], advert: 1500 },
+    restricted1: { title: 'ログインが要る動画', tracks: [], locked: true },
   }
   const player = document.getElementById('movie_player')
   const video = player.querySelector('video')
@@ -83,9 +84,11 @@
       captions: info.tracks.length ? { playerCaptionsTracklistRenderer: { captionTracks: info.tracks.map((vssId) => (
         { vssId, languageCode: vssId.split('.').pop(), kind: 'asr', baseUrl: `/api/timedtext?v=${id}&lang=${vssId.split('.').pop()}&kind=asr` })) } } : undefined,
     }
+    if (info.locked) response = { playabilityStatus: { status: 'LOGIN_REQUIRED' } }
     document.querySelector('h1').textContent = info.title
     document.title = info.title
     player.classList.toggle('ad-showing', Boolean(info.advert))
+    if (info.locked) return
     video.src = '/video.mp4'
     player.playVideo()
     if (info.advert) setTimeout(() => { player.classList.remove('ad-showing'); video.currentTime = 0 }, info.advert)

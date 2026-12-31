@@ -16,7 +16,7 @@ import XCTest
     func state() async -> VideoState? {
         VideoState(videoID: id, time: time, isPaused: !playing, hasEnded: time >= length, isAdvert: advert, seeks: seeks)
     }
-    func take() async { isTaken = true; log.append("take") }
+    func takeOver() async { isTaken = true; log.append("take") }
     func release() async { isTaken = false; rate = 1; log.append("release") }
     func setRate(_ rate: Double) async { self.rate = rate }
     func setPlaying(_ playing: Bool) async {

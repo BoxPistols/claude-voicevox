@@ -25,7 +25,7 @@ public struct VideoState: Codable, Equatable, Sendable {
     /// 読み取れないとき (ページの移動中など) はnil
     func state() async -> VideoState?
     /// 元の音を消して、速さを動かせるようにする
-    func take() async
+    func takeOver() async
     /// 元の音と速さに戻す
     func release() async
     func setRate(_ rate: Double) async
@@ -128,7 +128,7 @@ public final class DubSession {
     /// テストでは、これとtick()を使って時間を自分で進める。
     func begin() async {
         isRunning = true
-        await stage.take()
+        await stage.takeOver()
     }
 
     /// 元の音声に戻す。
@@ -206,7 +206,7 @@ public final class DubSession {
             return 0.2
         }
         if phase == .advert {
-            await stage.take()
+            await stage.takeOver()
             rate = 1
             // 広告の出入りでも再生位置は動く。利用者の操作とは数えない
             if knownSeeks != nil { knownSeeks = video.seeks }
