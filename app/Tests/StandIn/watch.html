@@ -109,7 +109,7 @@
     load()
     player.playVideo()
     if (info.advert) setTimeout(() => {
-      window.advertWasMuted = video.muted // 試験で確かめる
+      window.advertWasMuted = video.muted || video.volume < 0.001 // 試験で確かめる
       player.classList.remove('ad-showing')
       video.currentTime = 0
     }, info.advert)

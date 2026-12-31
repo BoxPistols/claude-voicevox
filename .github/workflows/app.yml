@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sw_vers && swift --version
       - run: swift build --build-tests --package-path app
-      - run: swift test --skip-build --parallel --num-workers 3 --package-path app --skip Experiment
+      - run: swift test --skip-build --parallel --num-workers 3 --package-path app
       - name: iPhone向けにも共通部分を組み立てられるか
         if: ${{ !cancelled() }}
         working-directory: app

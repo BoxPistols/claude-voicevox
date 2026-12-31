@@ -17,7 +17,7 @@ public struct Video: Equatable, Decodable, Sendable {
 
 /// YouTubeのページを表示して、その中の再生プレーヤーを操作する。
 ///
-/// 広告も画面の作りもそのままにして、消音、速さ、再生位置だけを動かす。
+/// 広告も画面の作りもそのままにして、音の大きさ、速さ、再生位置だけを動かす。
 @MainActor public final class WebStage: NSObject, ObservableObject, VideoStage {
     public let webView: WKWebView
     @Published public private(set) var canGoBack = false
@@ -35,7 +35,7 @@ public struct Video: Equatable, Decodable, Sendable {
         let configuration = WKWebViewConfiguration()
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.preferences.isElementFullscreenEnabled = true
-        // ほかの窓に隠れている間も止めない。既定では、macOS 15で映像が止まる
+        // ほかの窓に隠れている間も、ページの処理を遅らされないようにする
         configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.userContentController.addUserScript(WKUserScript(
             source: String(decoding: PackageResources.page_js, as: UTF8.self),

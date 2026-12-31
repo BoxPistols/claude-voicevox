@@ -1,7 +1,7 @@
 // YouTubeのページの中で動く部分。アプリから呼ばれたときだけ働く。
 //
 // 動画と音声のデータには触らず、ページの作りも変えない。人が画面で行う操作
-// (消音、速さ、再生と停止、位置の移動、字幕の表示) を代わりに行い、今の様子を返す。
+// (音の大きさ、速さ、再生と停止、位置の移動、字幕の表示) を代わりに行い、今の様子を返す。
 (() => {
   'use strict'
   if (window.koekae) return
@@ -87,11 +87,27 @@
 
   // MARK: 再生
 
-  let taken = null // 声を替えている間だけ、元の速さを覚えておく
+  let taken = null // 声を替えている間だけ、元の速さと音の大きさを覚えておく
   let rate = 1
   let seeks = 0
   let lastTime = 0
   let ownSeek = null
+
+  // 完全に消音すると、窓が隠れたときにmacOS 15が映像を止める。聞こえない大きさにして避ける
+  const QUIET = 0.0001
+  const hush = (element) => {
+    if (element.volume > QUIET) {
+      taken.volume = element.volume // YouTubeは動画ごとに大きさを変える。元に戻すときは最後の値にする
+      element.volume = QUIET
+    }
+    const isStillLoud = element.volume > QUIET // iPhoneでは大きさを変えられない
+    if (element.muted !== isStillLoud) element.muted = isStillLoud
+  }
+  const unhush = (element) => {
+    element.muted = false
+    element.volume = taken.volume
+    element.playbackRate = taken.rate
+  }
 
   // 声を替えている間は音を消し、速さを合わせる。広告は元の音と速さのまま流す。
   // YouTubeが音や速さを戻すことがあるため、様子を見るたびに合わせ直す
@@ -102,12 +118,11 @@
     if (isAdvert()) {
       if (duringAdvert) return
       duringAdvert = true
-      element.muted = false
-      element.playbackRate = taken.rate
+      unhush(element)
       return
     }
     duringAdvert = false
-    if (!element.muted) element.muted = true
+    hush(element)
     if (Math.abs(element.playbackRate - rate) > 0.01) element.playbackRate = rate
   }
   // 広告の始まりと終わりは、プレーヤーのclassの変化で分かる
@@ -154,18 +169,14 @@
       const element = video()
       if (!element) return
       if (!taken) duringAdvert = false
-      taken ??= { rate: element.playbackRate }
+      taken ??= { rate: element.playbackRate, volume: element.volume > QUIET ? element.volume : 1 }
       rate = 1
       advertObserver.observe(player(), { attributes: true, attributeFilter: ['class'] })
       apply()
     },
     release() {
       const element = video()
-      if (taken && element) {
-        // 前に消音で終わっていても、元の音声が必ず聞こえるようにする
-        element.muted = false
-        element.playbackRate = taken.rate
-      }
+      if (taken && element) unhush(element) // 前に消音で終わっていても、元の音声が必ず聞こえるようにする
       taken = null
     },
     setRate(value) {

@@ -93,7 +93,7 @@ import XCTest
     private func script(_ code: String) async throws -> Any? {
         try await stage.webView.callAsyncJavaScript("const video = document.querySelector('video'); return \(code)", contentWorld: .page)
     }
-    private func isMuted() async throws -> Bool { try await script("video.muted") as? Bool ?? false }
+    private func isMuted() async throws -> Bool { try await script("video.muted || video.volume < 0.001") as? Bool ?? false }
 
     // MARK: ページの操作
 
@@ -136,10 +136,16 @@ import XCTest
         await wait { (await stage.state()?.time ?? 99) < 8 }
         seeks = await stage.state()?.seeks
         XCTAssertEqual(seeks, 1, "利用者が動かした分は数える")
+        // YouTubeは、動画ごとに音の大きさをそろえる
+        _ = try await script("video.volume = 0.6")
+        try await wait {
+            _ = await stage.state()
+            return try await isMuted()
+        }
         await stage.release()
-        muted = try await isMuted()
+        let volume = try await script("video.muted ? 0 : video.volume") as? Double
         rate = try await script("video.playbackRate") as? Double
-        XCTAssertFalse(muted)
+        XCTAssertEqual(volume, 0.6)
         XCTAssertEqual(rate, 1)
     }
 
@@ -197,6 +203,15 @@ import XCTest
         XCTAssertLessThan(worst, 1.5, "映像と声のずれ")
         let spoken = try await server.requests("/audio_query").compactMap { ($0["query"] as? [String: String])?["text"] }
         XCTAssertTrue(spoken.contains("まず、エヌピーエムでパッケージを追加します。"), "読み方を直してから渡す: \(spoken)")
+    }
+
+    func testKeepsReadingBehindOtherWindows() async throws {
+        makeController()
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        window.orderOut(nil)
+        await wait(40, "隠れたまま読み終わる") { controller.status == .running(.finished) }
+        XCTAssertEqual(output.count, 8)
     }
 
     func testTranslatesAForeignVideo() async throws {
