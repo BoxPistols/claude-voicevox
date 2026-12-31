@@ -273,10 +273,14 @@ import XCTest
         await wait(20, "戻った動画を読む") { controller.title == "Reactの新しいコンパイラーを試す" && controller.status == .running(.speaking) }
     }
 
-    func testPictureMovesAfterGoingBackAndForth() async throws {
+    func testPictureMovesAfterGoingBackAndForth() async throws { try await goBackAndForth(plain: false) }
+    func testPictureMovesAfterGoingBackAndForthWithPlainFiles() async throws { try await goBackAndForth(plain: true) }
+
+    private func goBackAndForth(plain: Bool) async throws {
         makeController(speed: 1)
         open("japanese001")
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        _ = try await script("window.plain = \(plain)")
         _ = try await script("document.querySelector('nav a:nth-child(3)').click()")
         for n in 0..<5 {
             let title = n % 2 == 0 ? "自動で吹き替えられた動画" : "Reactの新しいコンパイラーを試す"

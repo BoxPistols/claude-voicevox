@@ -97,15 +97,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(captions("ja" if query.get("tlang") == "ja" else query.get("lang", "ja")))
         if url.path in ("/", "/watch", "/results"):
             return self.reply((HERE / "watch.html").read_bytes(), "text/html; charset=utf-8")
-        if url.path == "/video.mp4":
-            return self.video()
+        if url.path in ("/video.mp4", "/parts.mp4"):
+            return self.video(url.path[1:])
         self.reply({}, code=404)
 
     do_HEAD = do_GET
 
-    def video(self):
+    def video(self, name):
         """動画の再生には、範囲を指定した取得への対応が要る。"""
-        data = (HERE / "video.mp4").read_bytes()
+        data = (HERE / name).read_bytes()
         found = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         if not found:
             return self.reply(data, "video/mp4", headers=[("Accept-Ranges", "bytes")])
