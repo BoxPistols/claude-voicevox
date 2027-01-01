@@ -110,30 +110,48 @@ struct ControlBar: View {
         }
     }
 
-    private var speed: some View {
+    private var speed: some View { SpeedMenu(speed: controller.speed, controller: controller) }
+    private var more: some View { MoreMenu(isReading: isReading, canGoBack: stage.canGoBack, model: model, stage: stage) }
+}
+
+// 操作の欄は、文が進むたびに描き直される。開いているメニューの項目まで作り直されると、押しても選べないことがある。
+// そのためメニューは別の部品にして、model、stage、controllerの変化を見張らせず、渡した値が変わったときだけ描き直す。
+
+private struct SpeedMenu: View {
+    let speed: Double
+    let controller: DubController
+
+    var body: some View {
         Menu {
-            Picker("速さ", selection: $controller.speed) {
+            Picker("速さ", selection: Binding(get: { controller.speed }, set: { controller.speed = $0 })) {
                 ForEach(Array(stride(from: 20, through: 8, by: -1)), id: \.self) { step in
                     Text(verbatim: String(format: "%.1f倍", Double(step) / 10)).tag(Double(step) / 10)
                 }
             }
         } label: {
-            Text(verbatim: String(format: "%.1f倍", controller.speed))
+            Text(verbatim: String(format: "%.1f倍", speed))
                 .monospacedDigit()
                 .frame(minWidth: 56, minHeight: 44)
                 .contentShape(.rect)
         }
         .menuOrder(.fixed)
         .accessibilityLabel("速さ")
-        .accessibilityValue(String(format: "%.1f倍", controller.speed))
+        .accessibilityValue(String(format: "%.1f倍", speed))
     }
+}
 
-    private var more: some View {
+private struct MoreMenu: View {
+    let isReading: Bool
+    let canGoBack: Bool
+    let model: AppModel
+    let stage: WebStage
+
+    var body: some View {
         Menu {
             Button("声を選ぶ", systemImage: "person.wave.2") { model.sheet = .voice }
             Button("台本", systemImage: "text.quote") { model.sheet = .script }.disabled(!isReading)
             Divider()
-            Button("前のページに戻る", systemImage: "chevron.backward") { stage.webView.goBack() }.disabled(!stage.canGoBack)
+            Button("前のページに戻る", systemImage: "chevron.backward") { stage.webView.goBack() }.disabled(!canGoBack)
             Button("再読み込み", systemImage: "arrow.clockwise") { stage.reload() }
             Button("YouTubeの最初のページ", systemImage: "house") { stage.openHome() }
             Button("コピーしたURLを開く", systemImage: "link") { model.sheet = .address }

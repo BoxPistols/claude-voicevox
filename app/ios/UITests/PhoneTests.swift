@@ -74,7 +74,7 @@ import XCTest
     func test4Dubbed() {
         launch()
         openVideo("dubbed00001")
-        choose("台本")
+        choose("台本", after: 8) // 読んでいる間は、メニューを開いたまま文が進んでも押せる
         expect(app.staticTexts["自動字幕（英語）をYouTubeが自動翻訳"])
     }
 
@@ -165,11 +165,19 @@ import XCTest
         expect(app.staticTexts["一時停止しています"])
     }
 
-    /// メニューから選ぶ
-    private func choose(_ name: String) {
+    /// メニューから選ぶ。秒数を渡すと、その間は開いたままにして、項目の位置を読めるかを記録に残す
+    private func choose(_ name: String, after seconds: Double = 0) {
         app.buttons["メニュー"].tap()
         let item = app.buttons[name]
         expect(item)
+        var looks = 0, misses = 0
+        let end = Date(timeIntervalSinceNow: seconds)
+        while Date() < end {
+            looks += 1
+            if !item.exists || item.frame.isInfinite || item.frame.isEmpty { misses += 1 }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        if looks > 0 { FileHandle.standardError.write(Data("メニュー: \(looks)回見て、項目の位置を読めないのは\(misses)回\n".utf8)) }
         item.tap()
     }
 
