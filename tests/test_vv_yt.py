@@ -233,6 +233,7 @@ esac''')
 esac""" % info)
         self.tool("afconvert", 'cp "${@: -2:1}" "${@: -1}"')
         self.tool("launchctl", 'echo "$*" >> "$PLAYED.launchctl"')
+        self.tool("open", "exit 1")  # 本物のVOICEVOXを起動しない
         self.env.update(VV_IPHONE_DIR=str(self.dir / "icloud"), VV_AGENT_DIR=str(self.dir / "agents"))
         on = self.vv("iphone", "on")
         self.assertEqual(on.returncode, 0, on.stderr)

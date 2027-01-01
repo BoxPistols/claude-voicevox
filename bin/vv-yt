@@ -709,8 +709,8 @@ def wake_engine(engine):
         if not shutil.which("open"):
             raise
     log("VOICEVOXを起動しています…")
-    subprocess.run(["open", "-gja", "VOICEVOX"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(30):
+    opened = subprocess.run(["open", "-gja", "VOICEVOX"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(0 if opened.returncode else 30):  # アプリが入っていなければ、待たずに終える
         time.sleep(2)
         try:
             return engine.check()
