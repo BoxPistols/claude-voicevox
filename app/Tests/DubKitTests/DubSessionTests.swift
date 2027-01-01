@@ -9,6 +9,8 @@ import XCTest
     /// 速さを変えるたびに、映像が止まる長さ (秒)
     var pauseOnChange = 0.0, changes = 0
     private var cueing = 0.0
+    /// 次に様子を見られた直後に起きること
+    var afterLook: (() -> Void)?
 
     func advance(_ dt: Double) {
         if playing, cueing > 0 { cueing -= dt; return }
@@ -18,9 +20,10 @@ import XCTest
     func userSeeks(to t: Double) { time = t; seeks += 1 }
 
     func state() async -> VideoState? {
-        VideoState(videoID: id, time: time, isPaused: !playing, hasEnded: time >= length, isAdvert: advert, seeks: seeks, isReady: !stalled)
+        defer { afterLook?(); afterLook = nil }
+        return VideoState(videoID: id, time: time, isPaused: !playing, hasEnded: time >= length, isAdvert: advert, seeks: seeks, isReady: !stalled)
     }
-    func takeOver() async { isTaken = true; log.append("take") }
+    func takeOver() async { isTaken = true; rate = 1; log.append("take") }
     func release() async { isTaken = false; rate = 1; log.append("release") }
     func setRate(_ rate: Double) async {
         self.rate = rate
@@ -66,6 +69,7 @@ final class DubSessionTests: XCTestCase {
     private var session: DubSession!
     /// 読んでいる間の、映像の遅れの最大 (秒)
     private var worst = 0.0
+    private var notes: [String] = []
 
     private func data(_ length: Double, _ text: String) -> Data { Data("\(length) \(text)".utf8) }
 
@@ -73,6 +77,7 @@ final class DubSessionTests: XCTestCase {
                       speak: ((String) async throws -> Data)? = nil) {
         session = DubSession(videoID: "v", passages: passages, stage: stage, output: output, translate: translate,
                              speak: speak ?? { Data("\(Double($0.count) * 0.12) \($0)".utf8) }, now: { [unowned self] in self.clock })
+        session.onNote = { [unowned self] in self.notes.append($0) }
     }
 
     /// 0.02秒刻みで、時間の流れを早回しで再現する。
@@ -191,23 +196,37 @@ final class DubSessionTests: XCTestCase {
         await session.begin()
         await play(3)
         XCTAssertEqual(session.phase, .advert)
-        XCTAssertFalse(stage.isTaken, "広告の音は消さない")
         XCTAssertEqual(output.spoken, [])
         stage.advert = false
         await play(2)
-        XCTAssertTrue(stage.isTaken)
         XCTAssertEqual(session.phase, .speaking)
         // 途中の広告。戻ったら同じ文の続きから
         let count = output.spoken.count, position = output.position
         stage.advert = true
         await play(5)
-        XCTAssertFalse(stage.isTaken)
         XCTAssertEqual(output.position, position, accuracy: 0.3)
         stage.advert = false
         stage.seeks += 1
         await play(0.3)
         XCTAssertEqual(output.spoken.count, count)
         XCTAssertTrue(output.playing)
+        XCTAssertFalse(stage.log.contains("release"), "途中で手放すと、広告が終わった直後に元の声が漏れる")
+    }
+
+    func testAdvertStartingWhileWaitingForTheVoiceIsPlayed() async {
+        make(evenScript(), speak: { _ in
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+            return Data()
+        })
+        await session.begin()
+        stage.afterLook = { [stage] in stage.advert = true }
+        await play(1)
+        XCTAssertEqual(session.phase, .advert)
+        XCTAssertTrue(stage.playing)
+        stage.advert = false
+        await play(1)
+        XCTAssertEqual(session.phase, .synthesizing)
+        XCTAssertFalse(stage.playing)
     }
 
     func testSilentScenesArePlayedNotSkipped() async {
@@ -292,6 +311,24 @@ final class DubSessionTests: XCTestCase {
         await play(5) { session.phase == .speaking }
         XCTAssertEqual(session.phase, .speaking)
         XCTAssertEqual(stage.appSeeks, [0.1])
+    }
+
+    func testBreaksAreNotMistakenForAStuckPicture() async {
+        make(evenScript())
+        await session.begin()
+        await play(1)
+        // 様子を見た直後に止まると、動き出したときの位置は、前に見たときと同じになる
+        stage.afterLook = { [stage] in stage.playing = false }
+        await play(5)
+        stage.playing = true
+        await play(1)
+        XCTAssertEqual(notes, [], "利用者が止めていた間は、数えない")
+        stage.afterLook = { [stage] in stage.advert = true }
+        await play(5)
+        stage.advert = false
+        await play(1)
+        XCTAssertEqual(notes, [], "広告の間は、数えない")
+        XCTAssertEqual(session.phase, .speaking)
     }
 
     func testWaitsForTheDataToArrive() async {

@@ -71,8 +71,9 @@ import Foundation
     private var givenUp: String?
     private var opened: Set<EngineKind> = []
     private var activity: (token: NSObjectProtocol, options: ProcessInfo.ActivityOptions)?
-    /// 動画のページで、動画の情報が届くのを待ち始めた時刻
-    private var waitingSince: Date?
+    /// 動画のページで待っているとき。再生が始まるのを待つ動画 (情報が届くのを待つ間はnil) と、待ち始めた時刻
+    private var waiting: (video: String?, since: Date)?
+    /// 動画の情報が届くのを待つ長さ (秒)
     static var patience = 10.0
     /// 声を作る速さ。読む速さに間に合っているかを、記録で確かめられるようにする
     private var made = (lines: 0, letters: 0, seconds: 0.0)
@@ -229,6 +230,7 @@ import Foundation
 
     private func switched() {
         givenUp = nil
+        waiting = nil
         let previous = watcher, session = session
         previous?.cancel()
         self.session = nil
@@ -264,14 +266,12 @@ import Foundation
             givenUp = nil
             clear()
             guard let state, state.videoID != nil else {
-                waitingSince = nil
+                waiting = nil
                 show(.waiting)
                 return
             }
             if state.isAdvert { return await waitForAdvert() }
-            let since = waitingSince ?? Date()
-            waitingSince = since
-            if Date().timeIntervalSince(since) < DubController.patience {
+            if canWait(DubController.patience, for: nil) {
                 // 準備の間に元の音が漏れないよう、先に消しておく
                 await stage.takeOver()
                 show(.loading)
@@ -281,19 +281,33 @@ import Foundation
             }
             return
         }
-        waitingSince = nil
         // 声のアプリが後から起動したら、続きを始める
         if givenUp == video.id, case .failed(let problem) = status, case .openEngine(let kind) = problem.remedy,
            await engine(kind).isRunning() { givenUp = nil }
         guard givenUp != video.id, let state else { return }
         if state.isAdvert { return await waitForAdvert() }
+        // 再生が始まるまでは、字幕が届かず、広告が挟まるかどうかも分からない
+        if video.isPlayable, !video.isLive, !state.hasStarted, canWait(3, for: video.id) {
+            await stage.takeOver()
+            if state.isPaused { await stage.setPlaying(true) } // 低電力モードなどでは、開いただけでは始まらない
+            show(.loading)
+            return
+        }
+        waiting = nil
         await dub(video, from: state)
+    }
+
+    /// 待ち始めてから、決めた長さ (秒) がたっていないか。
+    private func canWait(_ seconds: Double, for video: String?) -> Bool {
+        let since = waiting?.video == video ? waiting?.since ?? Date() : Date()
+        waiting = (video, since)
+        return Date().timeIntervalSince(since) < seconds
     }
 
     /// 広告は元の音のまま流し、終わってから始める。
     private func waitForAdvert() async {
-        waitingSince = nil
-        await stage.release()
+        waiting = nil
+        await stage.takeOver()
         show(.running(.advert))
     }
 
@@ -309,7 +323,7 @@ import Foundation
             let (passages, translate) = try await prepareScript(of: video)
             try Task.checkCancellation()
             // 準備の間に進んだ分を戻して、最初の文から読む
-            if let now = await stage.state(), now.videoID == video.id, now.seeks == beginning.seeks,
+            if let now = await stage.state(), now.videoID == video.id, !now.isAdvert, now.seeks == beginning.seeks,
                (0.5...20).contains(now.time - beginning.time) { await stage.seek(to: beginning.time) }
 
             let session = DubSession(videoID: video.id, passages: passages, stage: stage, output: output,

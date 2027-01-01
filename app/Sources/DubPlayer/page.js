@@ -57,8 +57,10 @@
     const turnedOn = !isOn()
     if (turnedOn) toggle()
     let hasChosen = false
-    for (let n = 0; n < 60 && !requests.has(id) && videoID() === id; n += 1) {
+    for (let n = 0; n < 120 && !requests.has(id) && videoID() === id;) { // 遅い回線では、10秒近くかかる
       await sleep(100)
+      if (isAdvert()) continue // 広告が終わるまで、動画の字幕は取りに行かない
+      n += 1
       player()?.getAudioTrack?.()?.captionTracks?.forEach((track) => remember(track.url))
       if (n === 20 && turnedOn && !requests.has(id)) { // オンにしても取りに行かないときは、字幕を名指しで頼む
         hasChosen = true
@@ -137,7 +139,7 @@
   const unhush = (element) => {
     element.muted = false
     element.volume = taken.volume
-    element.playbackRate = taken.rate
+    element.playbackRate = isAdvert() ? 1 : taken.rate
   }
 
   // 声を替えている間は音を消し、速さを合わせる。広告は元の音と速さのまま流す。
@@ -198,6 +200,7 @@
         videoID: videoID(),
         time: element?.currentTime ?? 0,
         isPaused: element?.paused ?? true,
+        hasStarted: (element?.played.length ?? 0) > 0,
         hasEnded: element?.ended ?? false,
         isAdvert: isAdvert(),
         seeks,
@@ -208,7 +211,7 @@
     take() {
       const element = video()
       if (!element) return
-      if (!taken) duringAdvert = false
+      if (!taken) duringAdvert = isAdvert() // 広告から始まったときは、まだ何も変えていない
       taken ??= { rate: element.playbackRate, volume: element.volume > QUIET ? element.volume : 1 }
       rate = 1
       advertObserver.observe(player(), { attributes: true, attributeFilter: ['class'] })

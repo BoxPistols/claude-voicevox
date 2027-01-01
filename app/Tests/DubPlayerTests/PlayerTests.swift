@@ -117,6 +117,17 @@ import XCTest
     }
     private func isMuted() async throws -> Bool { try await script("video.muted || video.volume < 0.001") as? Bool ?? false }
 
+    /// 元の声が聞こえた時間を、5ミリ秒ごとに数え始める。アプリが様子を見に行かない間の漏れも分かる
+    private func startListening() async throws {
+        _ = try await script("""
+            setInterval(() => {
+              const isSilent = video.paused || video.readyState < 3 || video.muted || video.volume < 0.001
+              window.heard = (window.heard ?? 0) + (isSilent || document.querySelector('.ad-showing') ? 0 : 5)
+            }, 5)
+            """)
+    }
+    private func heardMilliseconds() async throws -> Int? { try await script("window.heard") as? Int }
+
     // MARK: ページの操作
 
     func testReadsCaptionsOfTheVideo() async throws {
@@ -172,6 +183,27 @@ import XCTest
         XCTAssertEqual(rate, 1)
     }
 
+    func testStartsAVideoThatDoesNotPlayByItself() async throws {
+        makeController()
+        open("waiting0001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        XCTAssertEqual(controller.current, LineID(0, 0))
+    }
+
+    func testAdvertBeforeTheVideoIsLeftAlone() async throws {
+        makeController(speed: 1)
+        open("advert00001")
+        try await wait { try await script("video !== null") as? Bool == true }
+        try await startListening()
+        try await wait(20, "広告が終わる") { try await script("window.advertWasMuted !== undefined") as? Bool == true }
+        let muted = try await script("window.advertWasMuted") as? Bool
+        XCTAssertEqual(muted, false, "広告の音は消さない")
+        await wait(20, "広告の後に読む") { controller.status == .running(.speaking) }
+        XCTAssertEqual(controller.current, LineID(0, 0))
+        let heard = try await heardMilliseconds()
+        XCTAssertEqual(heard, 0, "広告が終わった直後も、元の声は聞こえない")
+    }
+
     func testAdvertKeepsItsSoundEvenWhilePreparing() async throws {
         open("japanese001")
         await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
@@ -189,19 +221,13 @@ import XCTest
         open("japanese001")
         await wait(20, "再生が進む") { (await stage.state()?.time ?? 0) > 0.5 }
         await stage.takeOver()
-        // アプリが様子を見に行かない間も、消えたままになっているかを5ミリ秒ごとに確かめる
-        _ = try await script("""
-            setInterval(() => {
-              const isSilent = video.paused || video.readyState < 3 || video.muted || video.volume < 0.001
-              window.heard = (window.heard ?? 0) + (isSilent ? 0 : 5)
-            }, 5)
-            """)
+        try await startListening()
         _ = try await script("document.querySelector('nav a:nth-child(2)').click()")
         try await wait(20, "次の動画が進む") {
             try await script("document.title === 'Trying the new React compiler' && video.currentTime > 0.5") as? Bool == true
         }
-        let heard = try await script("window.heard") as? Int
-        XCTAssertEqual(heard, 0, "元の音が聞こえた時間 (ミリ秒)")
+        let heard = try await heardMilliseconds()
+        XCTAssertEqual(heard, 0)
     }
 
     #if os(macOS)
@@ -362,11 +388,14 @@ import XCTest
         makeController(speed: 1)
         open("japanese001")
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        try await startListening()
         _ = try await script("document.querySelector('nav a:nth-child(5)').click()")
         try await wait(20, "広告が終わる") { try await script("window.advertWasMuted !== undefined") as? Bool == true }
         let muted = try await script("window.advertWasMuted") as? Bool
         XCTAssertEqual(muted, false, "広告の音は消さない")
         await wait(20, "広告の後に読む") { controller.title == "広告から始まる動画" && controller.status == .running(.speaking) }
+        let heard = try await heardMilliseconds()
+        XCTAssertEqual(heard, 0, "広告が終わった直後も、元の声は聞こえない")
         _ = try await script("history.back()")
         await wait(20, "戻った動画を読む") { controller.title == "Reactの新しいコンパイラーを試す" && controller.status == .running(.speaking) }
     }

@@ -41,6 +41,7 @@
     advert00001: { title: '広告から始まる動画', tracks: ['a.ja'], advert: 1500 },
     opencaption: { title: '印が要らない字幕の動画', tracks: ['a.ja'], isOpen: true },
     restricted1: { title: 'ログインが要る動画', tracks: [], locked: true },
+    waiting0001: { title: '開いただけでは始まらない動画', tracks: ['a.ja'], waits: true },
   }
   const player = document.getElementById('movie_player')
   const video = player.querySelector('video')
@@ -54,6 +55,7 @@
   const requestCaptions = () => {
     const track = response.captions?.playerCaptionsTracklistRenderer.captionTracks[0]
     if (!track) return
+    if (!video.src) return video.addEventListener('playing', requestCaptions, { once: true }) // 再生が始まるまで、取りに行かない
     const request = new XMLHttpRequest()
     request.open('GET', `${track.baseUrl}&fmt=json3&pot=permit-${response.videoDetails.videoId}&potc=1&c=WEB`)
     request.send()
@@ -61,7 +63,10 @@
 
   Object.assign(player, {
     getPlayerResponse: () => response,
-    playVideo: () => video.play().catch(() => {}),
+    playVideo() {
+      if (!video.src) load()
+      video.play().catch(() => {})
+    },
     pauseVideo: () => video.pause(),
     seekTo: (time) => { video.currentTime = time },
     isSubtitlesOn: () => hasSubtitles,
@@ -114,8 +119,8 @@
     document.querySelector('h1').textContent = info.title
     document.title = info.title
     player.classList.toggle('ad-showing', Boolean(info.advert))
-    if (info.locked) return
-    load()
+    video.removeAttribute('src')
+    if (info.locked || info.waits) return
     player.playVideo()
     if (info.advert) setTimeout(() => {
       window.advertWasMuted = video.muted || video.volume < 0.001 // 試験で確かめる

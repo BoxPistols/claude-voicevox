@@ -5,6 +5,8 @@ public struct VideoState: Codable, Equatable, Sendable {
     public var videoID: String?
     public var time: Double
     public var isPaused: Bool
+    /// 一度でも再生したか
+    public var hasStarted: Bool
     public var hasEnded: Bool
     public var isAdvert: Bool
     /// 利用者が再生位置を動かした回数。アプリが動かした分は含めない
@@ -12,11 +14,12 @@ public struct VideoState: Codable, Equatable, Sendable {
     /// 続きを映すデータが届いているか
     public var isReady: Bool
 
-    public init(videoID: String?, time: Double, isPaused: Bool = false, hasEnded: Bool = false, isAdvert: Bool = false,
-                seeks: Int = 0, isReady: Bool = true) {
+    public init(videoID: String?, time: Double, isPaused: Bool = false, hasStarted: Bool = true, hasEnded: Bool = false,
+                isAdvert: Bool = false, seeks: Int = 0, isReady: Bool = true) {
         self.videoID = videoID
         self.time = time
         self.isPaused = isPaused
+        self.hasStarted = hasStarted
         self.hasEnded = hasEnded
         self.isAdvert = isAdvert
         self.seeks = seeks
@@ -28,7 +31,7 @@ public struct VideoState: Codable, Equatable, Sendable {
 @MainActor public protocol VideoStage: AnyObject {
     /// 読み取れないとき (ページの移動中など) はnil
     func state() async -> VideoState?
-    /// 元の音を消して、速さを動かせるようにする
+    /// 元の音を消して、速さを動かせるようにする。広告は、そのままの音と速さで流す
     func takeOver() async
     /// 元の音と速さに戻す
     func release() async
@@ -217,10 +220,11 @@ public final class DubSession {
         hasEnded = video.hasEnded
         position = video.time
         if video.isAdvert {
+            moved.at = now()
             if phase != .advert {
                 output.pause()
-                await stage.release()
                 phase = .advert
+                await letGo() // 声を待って止めたのと同時に始まった広告も、流す
             }
             return 0.2
         }
@@ -242,6 +246,7 @@ public final class DubSession {
 
         // 再生を頼んだ直後は、まだ止まって見えることがある
         if video.isPaused, !video.hasEnded, !isHolding, now() - releasedAt > 1 {
+            moved.at = now()
             if phase != .paused {
                 output.pause()
                 phase = .paused
