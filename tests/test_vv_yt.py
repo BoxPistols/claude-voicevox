@@ -448,9 +448,12 @@ esac""" % (srt, info))
     def test_translates_foreign_captions_once(self):
         self.text.write_text("So, um, let's talk about React.\nIt is fast.\n", encoding="utf-8")
         self.assertIn("APIキー", self.vv("yt", self.text, "--script").stderr)
-        self.env["DEEPL_AUTH_KEY"] = "wrong"
+        self.env["DEEPL_AUTH_KEY"] = "secret:fx"  # 環境変数のキーは使わない
+        self.assertIn("'vv deepl' で登録", self.vv("yt", self.text, "--script").stderr)
+        self.assertEqual(Engine.translations, [])
+        self.tool("security", "echo wrong")
         self.assertIn("正しくありません", self.vv("yt", self.text, "--script").stderr)
-        self.env["DEEPL_AUTH_KEY"] = "secret:fx"
+        self.tool("security", "echo secret:fx")
         for _ in range(2):
             done = self.vv("yt", self.text, "--script")
             self.assertEqual(done.stdout, "1\tこれは訳文です。\n2\tReactの話をします。\n", done.stderr)
@@ -460,7 +463,7 @@ esac""" % (srt, info))
     def test_translates_without_style_when_refused(self):
         Engine.reject_style = True
         self.text.write_text("Hello there.\n", encoding="utf-8")
-        self.env["DEEPL_AUTH_KEY"] = "secret:fx"
+        self.tool("security", "echo secret:fx")
         self.assertIn("これは訳文です。", self.vv("yt", self.text, "--script").stdout)
 
     def test_errors_are_explained(self):

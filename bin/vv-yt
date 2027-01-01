@@ -205,13 +205,16 @@ STYLE = [
 
 @functools.lru_cache(maxsize=None)
 def deepl_key():
-    key = os.environ.get("DEEPL_AUTH_KEY", "").strip()
-    if not key and shutil.which("security"):
+    """キーチェーンに登録したキー。環境変数は、ほかのプログラムからも見えるので使わない。"""
+    key = ""
+    if shutil.which("security"):
         found = subprocess.run(["security", "find-generic-password", "-s", "vv-deepl", "-w"],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         key = found.stdout.strip()
         if found.returncode == 0 and not key:
             log("登録されているDeepLのAPIキーが空です。'vv deepl' で登録し直してください")
+    if not key and os.environ.get("DEEPL_AUTH_KEY"):
+        log("注意: 環境変数DEEPL_AUTH_KEYは使いません。'vv deepl' で登録してください")
     return key
 
 
@@ -1064,8 +1067,6 @@ def iphone_on():
     STATE.mkdir(parents=True, exist_ok=True)
     # launchdは利用者のシェル設定を読まないため、今の環境を書き込んでおく
     env = {k: v for k, v in os.environ.items() if k == "PATH" or k.startswith("VV_")}
-    if os.environ.get("DEEPL_AUTH_KEY"):
-        log("注意: 環境変数のDeepLキーは常駐処理に渡しません。'vv deepl' で登録してください")
     plist = agent_file()
     plist.parent.mkdir(parents=True, exist_ok=True)
     with open(plist, "wb") as f:

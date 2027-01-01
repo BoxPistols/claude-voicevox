@@ -133,11 +133,11 @@ class Handler(BaseHTTPRequestHandler):
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         data = json.loads(body) if body else None
         LOG.append({"path": url.path, "query": query, "body": data})
-        if url.path == "/audio_query":
+        if url.path in ("/audio_query", "/slow/audio_query"):
             if "読めない" in query["text"]:
                 return self.reply({}, code=422)
             return self.reply({"accent_phrases": [], "text": query["text"], "speedScale": 1.0, "pauseLengthScale": 1.0})
-        if url.path == "/synthesis":
+        if url.path in ("/synthesis", "/slow/synthesis"):
             time.sleep(0.05)
             return self.reply(tone(max(0.4, len(data["text"]) * 0.16 / data["speedScale"]), 180 + int(query["speaker"]) % 7 * 30),
                               "audio/wav")
