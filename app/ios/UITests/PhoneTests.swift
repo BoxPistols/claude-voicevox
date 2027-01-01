@@ -93,7 +93,7 @@ import XCTest
         expect(icon, within: 180, in: safari)
         shoot("7-share")
         icon.tap()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "声替えが開かない\n\(safari.debugDescription)")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 120), "声替えが開かない\n\(safari.debugDescription)")
         expect(line)
         shoot("8-shared")
     }
@@ -170,7 +170,8 @@ import XCTest
         return (place?.buttons ?? app.buttons).matching(NSPredicate(format: "\(mark) AND (\(lines))")).firstMatch
     }
 
-    private func expect(_ element: XCUIElement, _ condition: String = "exists == true", within seconds: Double = 60, in shown: XCUIApplication? = nil,
+    /// 混んでいる機械では、最初のページが出るだけで40秒かかることがある。余裕を持って待つ
+    private func expect(_ element: XCUIElement, _ condition: String = "exists == true", within seconds: Double = 120, in shown: XCUIApplication? = nil,
                         file: StaticString = #filePath, line: UInt = #line) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: condition), object: element), began = Date()
         let result = XCTWaiter().wait(for: [expectation], timeout: seconds), took = Int(Date().timeIntervalSince(began))
