@@ -4,3 +4,4 @@ config/config.json
 .build/
 xcuserdata/
 __pycache__/
+app/ios/VoiceKit/Frameworks/
