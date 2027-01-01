@@ -84,13 +84,16 @@ import XCTest
         expect(app.webViews.links.firstMatch)
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         safari.launch()
-        safari.open(URL(string: environment["STANDIN"]! + "/watch?v=english0001")!)
         let share = safari.webViews.buttons["共有"]
-        // 消したばかりのシミュレーターでは、Safariの初めての起動と共有の画面に、1分以上かかることがある
-        expect(share, within: 180, in: safari)
+        // 初めて起動したSafariは、渡したURLを開かずに、最初の画面のままになることがある。出るまで渡し直す
+        for _ in 0..<4 where !share.exists {
+            safari.open(URL(string: environment["STANDIN"]! + "/watch?v=english0001")!)
+            _ = share.waitForExistence(timeout: 45)
+        }
+        expect(share, in: safari)
         share.tap()
         let icon = safari.descendants(matching: .any).matching(NSPredicate(format: "label == '声替え'")).firstMatch
-        expect(icon, within: 180, in: safari)
+        expect(icon, in: safari)
         shoot("7-share")
         icon.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 120), "声替えが開かない\n\(safari.debugDescription)")
