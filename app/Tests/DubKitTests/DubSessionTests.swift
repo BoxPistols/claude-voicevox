@@ -435,6 +435,21 @@ final class DubSessionTests: XCTestCase {
         XCTAssertEqual(output.spoken.map { String($0.prefix(2)) }, ["文0", "文2", "文3"])
     }
 
+    /// 映像を止めて元の音に戻すのを待つ間に、見張りが終わっても、理由は伝わっている
+    func testReasonIsKnownBeforeTheVideoIsGivenBack() async {
+        make(evenScript(8), speak: { _ in throw Problem("止まりました") })
+        var phase: DubSession.Phase?
+        await session.begin()
+        // 映像は、声を待つ間にも止まる。最後に止めたときの様子を見る
+        func look() async {
+            phase = session.phase
+            stage.duringPause = look
+        }
+        stage.duringPause = look
+        await play(30) { if case .failed = session.phase { return true } else { return false } }
+        XCTAssertEqual(phase, .failed(Problem("止まりました")))
+    }
+
     func testStopsWithAReasonWhenNothingCanBeRead() async {
         make(evenScript(8), speak: { _ in throw Unreadable(Problem("この声では読めません", .chooseVoice)) })
         await session.begin()

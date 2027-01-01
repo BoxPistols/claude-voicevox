@@ -197,12 +197,15 @@ import Foundation
     }
 
     public func setAddress(_ text: String, of kind: EngineKind) {
+        let former = address(of: kind)
         let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))
         if let url, url.host != nil, url != kind.defaultAddress {
             defaults.set(url.absoluteString, forKey: kind.rawValue + "Address")
         } else {
             defaults.removeObject(forKey: kind.rawValue + "Address")
         }
+        // 読んでいる途中なら、続きは新しい接続先で作る
+        if kind == voice.engine, address(of: kind) != former { session?.change(speak: speaker()) }
         Task { await loadVoices() }
     }
 

@@ -532,9 +532,10 @@ public final class DubSession {
         wasPlaying = phase != .paused && phase != .finished
         halt()
         isHolding = false
+        // 音を戻すのを待つ間にrun()が終わっても、続けられなくなった理由が伝わるよう、先に残す
+        phase = .failed(error as? Problem ?? Problem(error.localizedDescription, .retry))
         // 急に元の声が鳴らないよう、止めてから音を戻す
         await stage.setPlaying(false)
         await stage.release()
-        phase = .failed(error as? Problem ?? Problem(error.localizedDescription, .retry))
     }
 }

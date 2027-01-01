@@ -525,6 +525,17 @@ import XCTest
         XCTAssertGreaterThan(controller.voices.count, 5)
     }
 
+    /// 読んでいる途中で接続先を変えたら、続きは新しい接続先で作る
+    func testChangingTheEngineWhileReading() async throws {
+        makeController(speed: 1)
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        let other = try StandIn()
+        defer { other.stop() }
+        controller.setAddress(other.address.absoluteString, of: .voicevox)
+        try await wait(10, "新しい接続先で声を作る") { try await !other.requests("/synthesis").isEmpty }
+    }
+
     func testChangingTheVoiceWhileReading() async throws {
         makeController(speed: 1)
         open("japanese001")

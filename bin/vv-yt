@@ -624,13 +624,19 @@ def load_config():
         return {}
 
 
+def default_speaker(config):
+    speaker = config.get("ytSpeaker")
+    return 126 if speaker is None else speaker  # 話者IDには0もある
+
+
 def settings(name=None):
     """声の設定。A・Bなどの名前があればその声、無ければ 'vv voice' で選んだ声、それも無ければytSpeakerの声。"""
     config = load_config()
     # 動画は長く聴くので、話者はvv本体の設定と分ける。126は里石ユカ
-    values = {"engine": "voicevox", "speaker": config.get("ytSpeaker") or 126, "speed": config.get("speed") or 1.3,
+    values = {"engine": "voicevox", "speaker": default_speaker(config), "speed": config.get("speed") or 1.3,
               **{k: usual for k, (usual, _, _) in TUNING.items()}}
     voices = config.get("voices") or {}
+    picked = bool(name)
     name = (name or os.environ.get("VV_VOICE") or config.get("voice") or "").upper()
     if name and name not in voices:
         raise UserError("声「%s」は保存されていません。'vv voice' で一覧を表示します" % name)
@@ -638,8 +644,11 @@ def settings(name=None):
         values.update({k: v for k, v in voices[name].items() if k in values})
     _, key, variable, usual = ENGINES[values["engine"]]
     values["host"] = os.environ.get(variable) or config.get(key) or usual
-    for key in ("speaker", "speed"):
-        values[key] = os.environ.get("VV_" + key.upper()) or values[key]
+    if not picked:  # その回の指定は、環境変数より優先する (bin/vvと同じ)
+        # 話者の番号は、声のアプリごとに別のもの
+        speaker = "VV_SPEAKER" if values["engine"] == "voicevox" else "VV_AIVIS_SPEAKER"
+        values["speaker"] = os.environ.get(speaker) or values["speaker"]
+        values["speed"] = os.environ.get("VV_SPEED") or values["speed"]
     return values
 
 
@@ -713,7 +722,7 @@ def voice(argv):
     if name == "OFF":
         config.pop("voice", None)
         save()
-        print("保存した声を使わず、話者ID %s で読みます" % (config.get("ytSpeaker") or 126))
+        print("保存した声を使わず、話者ID %s で読みます" % default_speaker(config))
         return 0
     if not re.fullmatch(r"[A-Z0-9]{1,10}", name):
         raise UserError("名前は英数字で10文字までにしてください")

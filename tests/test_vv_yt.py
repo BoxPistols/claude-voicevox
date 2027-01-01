@@ -272,6 +272,8 @@ esac''')
         self.assertEqual(ask(), "126")
         self.vv("config", "ytSpeaker", 30)
         self.assertEqual(ask(), "30")
+        self.vv("config", "ytSpeaker", 0)
+        self.assertEqual(ask(), "0")
 
     def test_saved_voices_are_switched_by_name(self):
         del self.env["VV_SPEED"]
@@ -300,6 +302,11 @@ esac''')
         self.vv("voice", "B")
         self.text.write_text("まだ読んでいない文です\n", encoding="utf-8")
         self.assertEqual(sound("yt", self.text)["intonationScale"], 0.5)
+        self.env["VV_SPEAKER"] = "3"  # VOICEVOXの番号を、AivisSpeechの声に使わない
+        self.text.write_text("もう1つの文です\n", encoding="utf-8")
+        self.assertEqual(sound("yt", self.text)["speaker"], "13")
+        self.assertEqual(sound("yt", self.text, "--voice", "A")["speaker"], "13")
+        del self.env["VV_SPEAKER"]
         self.vv("voice", "off")
         self.assertEqual(sound("yt", self.text), {"speaker": "126", "speedScale": 1.3})
         self.vv("voice", "A", "--delete")

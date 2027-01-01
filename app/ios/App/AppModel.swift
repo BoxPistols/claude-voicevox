@@ -24,7 +24,7 @@ import UIKit
     let controller: DubController
     private let maker: DeviceVoice
     /// 選んだ声。データが届いてから、実際に切り替える
-    private var wanted: VoiceSet?
+    private var wanted: UUID?
     private var wasPlaying = false
     private var watching: Set<AnyCancellable> = []
 
@@ -81,20 +81,22 @@ import UIKit
 
     /// 声を選ぶ。速さは今のままにする。
     func choose(_ voice: Voice) {
-        switchVoice(to: VoiceSet(voice: voice, speed: controller.speed, tuning: Tuning())) { $0.voice = voice }
+        switchVoice(to: voice) { $0.voice = voice }
     }
 
     /// 保存した声に切り替える。
-    func use(_ set: VoiceSet) { switchVoice(to: set) { $0.use(set) } }
+    func use(_ set: VoiceSet) { switchVoice(to: set.voice) { $0.use(set) } }
 
     /// データが無ければ、取得してから切り替える。
-    private func switchVoice(to set: VoiceSet, _ apply: @escaping (DubController) -> Void) {
-        guard let pack = VoicePack.containing(set.voice) else { return }
-        wanted = set
+    private func switchVoice(to voice: Voice, _ apply: @escaping (DubController) -> Void) {
+        guard let pack = VoicePack.containing(voice) else { return }
+        // 同じ声でも話し方が違うことがあるので、声ではなく、選んだ操作ごとに見分ける
+        let choice = UUID()
+        wanted = choice
         Task {
             let isReady = await store.download(pack)
             if isReady { await controller.loadVoices() }
-            guard wanted == set else { return } // 待つ間に、別の声を選んだ
+            guard wanted == choice else { return } // 待つ間に、別の声を選んだ
             wanted = nil
             guard isReady else { return }
             apply(controller)
