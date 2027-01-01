@@ -449,20 +449,27 @@ import XCTest
     }
 
     func testRealSound() async throws {
-        let audio = try await VoiceEngine(.voicevox, address: server.address).speak("音の確認", voice: .standard, speed: 1, tuning: Tuning())
-        let output = AudioOutput()
-        let length: Double
-        do { length = try output.start(audio) } catch { throw XCTSkip("音の出力先が無い") }
-        XCTAssertEqual(length, 0.64, accuracy: 0.1)
-        try await Task.sleep(nanoseconds: 200_000_000)
+        let engine = VoiceEngine(.voicevox, address: server.address), output = AudioOutput()
+        func start(_ text: String) async throws -> Double {
+            let audio = try await engine.speak(text, voice: .standard, speed: 1, tuning: Tuning())
+            do { return try output.start(audio) } catch { throw XCTSkip("音の出力先が無い") }
+        }
+        // ページの起動と重なると、次の行へ進むのが0.5秒以上遅れることがある。その間に鳴り終わらない長さにする
+        let long = try await start(String(repeating: "音の確認", count: 20))
+        XCTAssertEqual(long, 12.8, accuracy: 0.1)
+        await wait(5, "鳴り始める") { output.position > 0.05 }
         output.pause()
         let position = output.position
-        XCTAssertGreaterThan(position, 0.05)
+        XCTAssertLessThan(position, long)
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(output.position, position, accuracy: 0.02)
         XCTAssertFalse(output.hasFinished)
         output.resume()
-        await wait(3, "鳴り終わる") { output.hasFinished }
-        XCTAssertEqual(output.position, length, accuracy: 0.01)
+        await wait(5, "続きから鳴る") { output.position > position + 0.05 }
+        // 次の声に替えて、最後まで鳴らす
+        let short = try await start("音の確認")
+        XCTAssertEqual(short, 0.64, accuracy: 0.1)
+        await wait(5, "鳴り終わる") { output.hasFinished }
+        XCTAssertEqual(output.position, short, accuracy: 0.01)
     }
 }
