@@ -395,10 +395,18 @@ def fetch(url, refresh):
         target = slot / ("caption" + found[0].suffix)
         found[0].replace(target)
     title = info.get("title") or url
-    meta.write_text(json.dumps({"title": title, "kind": kind, "file": target.name, "url": url},
+    meta.write_text(json.dumps({"title": title, "kind": kind, "file": target.name, "url": url,
+                                "duration": info.get("duration")},
                                ensure_ascii=False), encoding="utf-8")
     log("字幕: %s" % kind)
     return title, target, slot
+
+
+def warn_if_sparse(slot, sentences):
+    """字幕がほとんど無い動画は、すぐ読み終わる。故障と見分けられるよう、読む前に知らせる。"""
+    length = json.loads((slot / "meta.json").read_text(encoding="utf-8")).get("duration") or 30
+    if sum(map(len, sentences)) < length:  # 話している動画は、1秒に5文字ほどある
+        log("字幕がほとんどありません。話し声の少ない動画か、YouTubeが声を聞き取れなかった動画です")
 
 
 # ---- 合成 ----
@@ -799,6 +807,8 @@ def run(argv):
     sentences = load_script(caption, title, slot)
     if not sentences:
         raise UserError("字幕から読み上げる文を取り出せませんでした")
+    if re.match(r"https?://", args.source):
+        warn_if_sparse(slot, sentences)
     if not 1 <= args.first <= len(sentences):
         raise UserError("--from は 1 から %d の間で指定してください" % len(sentences))
     if args.script:

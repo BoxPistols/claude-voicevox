@@ -530,10 +530,8 @@ import XCTest
         makeController(speed: 1)
         open("japanese001")
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
-        let other = try StandIn()
-        defer { other.stop() }
-        controller.setAddress(other.address.absoluteString, of: .voicevox)
-        try await wait(10, "新しい接続先で声を作る") { try await !other.requests("/synthesis").isEmpty }
+        controller.setAddress(server.address.appending(path: "slow").absoluteString, of: .voicevox)
+        try await wait(10, "新しい接続先で声を作る") { try await !server.requests("/slow/audio_query").isEmpty }
     }
 
     func testChangingTheVoiceWhileReading() async throws {

@@ -254,13 +254,16 @@ case "$*" in
   *--load-info-json*)
     while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
     printf '1\n00:00:00,000 --> 00:00:01,000\n字幕です\n' > "${out/\%(ext)s/ja.srt}" ;;
-  *) echo '{"id":"x","title":"題名","subtitles":{"ja":[]}}' ;;
+  *) echo '{"id":"x","title":"題名","duration":'"${LENGTH:-600}"',"subtitles":{"ja":[]}}' ;;
 esac''')
         url = "https://www.youtube.com/watch?v=x"
         for _ in range(2):
             done = self.vv("yt", url)
             self.assertEqual(done.stdout, "1\t字幕です\n", done.stderr)
+            self.assertIn("字幕がほとんどありません", done.stderr)
         self.assertEqual((self.dir / "played.yt").read_text().count("x"), 2)
+        self.env["LENGTH"] = "3"
+        self.assertNotIn("字幕がほとんどありません", self.vv("yt", url, "--refresh").stderr)
 
     def test_voice_is_separate_from_vv(self):
         config = self.dir / "config.json"
