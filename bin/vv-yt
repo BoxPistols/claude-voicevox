@@ -37,6 +37,7 @@ LOCK = STATE / "speak.lock"
 TAG = "vv-yt"
 
 CHECK_SENTENCES = 10
+NOTHING_MADE = "1文も合成できませんでした。話者ID %d があるか 'vv -l' で確かめてください"
 
 
 class UserError(Exception):
@@ -364,7 +365,8 @@ class Voicevox:
             return response.read()
 
     def synthesize(self, text, reuse=True):
-        key = hashlib.sha256(json.dumps([self.speaker, self.speed, text]).encode()).hexdigest()[:24]
+        # 話者の番号はエンジンごとに付くので、どのエンジンで作ったかも区別する
+        key = hashlib.sha256(json.dumps([self.host, self.speaker, self.speed, text]).encode()).hexdigest()[:24]
         target = self.chunks / (key + ".wav")
         if reuse and target.exists():
             return target
@@ -601,7 +603,12 @@ def run(argv):
 
     if args.check:
         for s in sentences[:CHECK_SENTENCES]:
-            engine.synthesize(s, reuse=False)
+            try:
+                engine.synthesize(s, reuse=False)
+            except urllib.error.HTTPError:
+                pass  # 再生するときも飛ばす
+        if not engine.made:
+            raise UserError(NOTHING_MADE % args.speaker)
         ratio = engine.made / engine.spent
         log("合成 %.1f秒 → 音声 %.1f秒 (再生の%.1f倍の速さ)" % (engine.spent, engine.made, ratio))
         log("途切れずに聴けます" if ratio >= 1.2 else
@@ -640,7 +647,7 @@ def run(argv):
         player.close()
 
     if not made:
-        raise UserError("1文も合成できませんでした。話者ID %d があるか 'vv -l' で確かめてください" % args.speaker)
+        raise UserError(NOTHING_MADE % args.speaker)
     if args.out:
         export(made, args.out)
         print(args.out)

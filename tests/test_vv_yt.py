@@ -186,6 +186,27 @@ class CommandTest(unittest.TestCase):
         self.assertAlmostEqual(vv_yt.duration(out), 0.2)
         self.assertEqual(self.played(), [])
 
+    def test_audio_from_another_engine_is_not_mixed_in(self):
+        # 話者の番号はエンジンごとに付くので、同じ番号でも別の声になる
+        self.vv("yt", self.text)
+        another = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+        threading.Thread(target=another.serve_forever, daemon=True).start()
+        self.addCleanup(another.server_close)
+        self.addCleanup(another.shutdown)
+        self.vv("yt", self.text, "-H", "http://127.0.0.1:%d" % another.server_port)
+        self.assertEqual(Engine.count, 6)
+
+    def test_check_skips_what_cannot_be_read(self):
+        self.text.write_text("一つ目です\n失敗です\n三つ目です\n", encoding="utf-8")
+        done = self.vv("yt", self.text, "--check")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("音声 0.2秒", done.stderr)
+        self.text.write_text("失敗です\n", encoding="utf-8")
+        done = self.vv("yt", self.text, "--check")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("1文も合成できませんでした", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_cancel_stops_everything(self):
         self.env["PLAY_SECONDS"] = "20"
         process = subprocess.Popen([str(ROOT / "bin/vv"), "yt", str(self.text)], env=self.env,

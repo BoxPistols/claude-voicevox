@@ -48,7 +48,7 @@ vv yt "https://www.youtube.com/watch?v=..." --script
 vv yt "https://www.youtube.com/watch?v=..."
 ```
 
-- キーはMacのキーチェーンに保存する。環境変数`DEEPL_AUTH_KEY`でも渡せるが、`vv iphone`では使えない
+- キーはMacのキーチェーンに保存する。環境変数`DEEPL_AUTH_KEY`でも渡せるが、同じターミナルから動かすほかのプログラムにも見える。`vv iphone`では使えない
 - 投稿者による日本語字幕があれば、訳さずにそれを使う
 - 字幕を段落にまとめ、題名と直前の段落を文脈として渡す。話し言葉にする指示も付ける
 - 訳文は保存し、同じ動画では2回目以降にDeepLを使わない
