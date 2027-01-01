@@ -34,7 +34,7 @@ run() {
   set +e
   xcodebuild "$@" -project Koekae.xcodeproj -scheme KoekaePhone -configuration Release -derivedDataPath .build/test \
     -destination "id=$PHONE" ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES HOME_PAGE=http://127.0.0.1:8765/ 2>&1 |
-    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "^(/.*|[a-z]+): (fatal )?error:|^error:|\.swift:[0-9:]+ warning:|^Test Case .*(passed|failed|skipped)|^声づくり|Executed|\*\* "
+    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "^(/.*|[a-z]+): (fatal )?error:|^error:|\.swift:[0-9:]+ warning:|^Test Case .*(passed|failed|skipped)|^声づくり|^待ち|Executed|\*\* "
   result=${PIPESTATUS[0]}
   set -e
   return "$result"

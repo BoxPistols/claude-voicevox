@@ -86,10 +86,11 @@ import XCTest
         safari.launch()
         safari.open(URL(string: environment["STANDIN"]! + "/watch?v=english0001")!)
         let share = safari.webViews.buttons["共有"]
-        expect(share, in: safari)
+        // 消したばかりのシミュレーターでは、Safariの初めての起動と共有の画面に、1分以上かかることがある
+        expect(share, within: 180, in: safari)
         share.tap()
         let icon = safari.descendants(matching: .any).matching(NSPredicate(format: "label == '声替え'")).firstMatch
-        expect(icon, in: safari)
+        expect(icon, within: 180, in: safari)
         shoot("7-share")
         icon.tap()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60), "声替えが開かない\n\(safari.debugDescription)")
@@ -171,8 +172,11 @@ import XCTest
 
     private func expect(_ element: XCUIElement, _ condition: String = "exists == true", within seconds: Double = 60, in shown: XCUIApplication? = nil,
                         file: StaticString = #filePath, line: UInt = #line) {
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: condition), object: element)
-        guard XCTWaiter().wait(for: [expectation], timeout: seconds) != .completed else { return }
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: condition), object: element), began = Date()
+        let result = XCTWaiter().wait(for: [expectation], timeout: seconds), took = Int(Date().timeIntervalSince(began))
+        // 待つ時間に余裕があるかを、記録で見られるようにする
+        if took > 20 { FileHandle.standardError.write(Data("待ち: \(took)秒 \(element)\n".utf8)) }
+        guard result != .completed else { return }
         shoot("failed-" + name.filter(\.isASCII).split(separator: " ").last!.dropLast())
         XCTFail("時間切れ: \(element) \(condition)\n\((shown ?? app).debugDescription)", file: file, line: line)
     }
