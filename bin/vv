@@ -52,6 +52,9 @@ USE_QUEUE=1
 LIST=0
 ARG_SPEAKER=""
 ARG_HOST=""
+ARG_SPEED=""
+VOICE=""
+TUNE='{}'                                  # 高さ・抑揚・間。--voice で選んだ声のもの
 
 usage() {
   cat <<'USAGE'
@@ -66,6 +69,7 @@ vv - VOICEVOX / AivisSpeech 読み上げ (話速制御 + 読み上げ順の直�
 オプション:
   -s, --speaker ID    話者ID
       --speed VALUE   話速 0.5-2.0
+      --voice A       vv voice で保存した声で読む
   -e, --engine NAME   auto | voicevox | aivis。auto は VOICEVOX、無ければ AivisSpeech
   -H, --host URL      エンジンの接続先
   -o, --out FILE      再生せず WAV を保存
@@ -87,6 +91,11 @@ vv - VOICEVOX / AivisSpeech 読み上げ (話速制御 + 読み上げ順の直�
   vv queue                       待機中の一覧
   vv on|off|status               自動読み上げの有効化 / 無効化 / 状態表示
   vv yt <URL>                    YouTube動画の字幕を読み直す (詳細は vv yt -h)
+  vv voice                       動画を読む声の一覧。A・B・C などの名前で保存できる
+  vv voice A                     Aに保存した声に切り替える。off で元の声に戻す
+  vv voice A -s 13 --speed 1.4 --pitch -0.03 --intonation 0.9 --pause 0.8
+                                 Aに保存する。AivisSpeechの声は -e aivis も付ける
+  vv deepl                       DeepLのAPIキーを登録する (海外の動画の翻訳に使う)
   vv iphone on|off|status|run    iPhoneから送ったURLを音声にして返す
 
 複数のターミナルから同時に呼ばれても、先着順に1つずつ読み上げる。
@@ -163,7 +172,7 @@ case "$1" in
   status)
     if [ -f "$FLAG" ]; then echo "自動読み上げ: ON"; else echo "自動読み上げ: OFF"; fi
     exit 0 ;;
-  iphone)
+  iphone|voice|deepl)
     exec "$(dirname "$0")/vv-yt" "$@" ;;
   yt)
     shift
@@ -225,13 +234,14 @@ esac
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -s|--speaker|-e|--engine|--speed|-H|--host|-o|--out|--tag)
+    -s|--speaker|-e|--engine|--speed|--voice|-H|--host|-o|--out|--tag)
       [ $# -ge 2 ] || { echo "Error: $1 には値が必要です" >&2; exit 1; } ;;
   esac
   case "$1" in
     -s|--speaker) ARG_SPEAKER="$2"; shift 2 ;;
     -e|--engine)  ENGINE="$2";  shift 2 ;;
-    --speed)      SPEED="$2";   shift 2 ;;
+    --speed)      ARG_SPEED="$2"; shift 2 ;;
+    --voice)      VOICE=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]'); shift 2 ;;
     -H|--host)    ARG_HOST="$2"; shift 2 ;;
     -o|--out)     OUT="$2";     shift 2 ;;
     --tag)        TAG="$2";     shift 2 ;;
@@ -242,6 +252,17 @@ while [ $# -gt 0 ]; do
     *)            TEXT="$TEXT$1"; shift ;;
   esac
 done
+
+if [ -n "$VOICE" ]; then
+  SAVED=$("$JQ" -c --arg n "$VOICE" '.voices[$n] // empty' "$CONFIG" 2>/dev/null)
+  [ -n "$SAVED" ] || { echo "Error: 声「$VOICE」は保存されていません。'vv voice' で一覧を表示します" >&2; exit 1; }
+  ENGINE=$("$JQ" -r .engine <<<"$SAVED")
+  [ -n "$ARG_SPEAKER" ] || ARG_SPEAKER=$("$JQ" -r .speaker <<<"$SAVED")
+  SPEED=$("$JQ" -r .speed <<<"$SAVED")
+  TUNE=$("$JQ" -c '{pitchScale: .pitch, intonationScale: .intonation, pauseLengthScale: .pause,
+    postPhonemeLength: (if .pause then .pause * 0.1 else null end)} | with_entries(select(.value != null))' <<<"$SAVED")
+fi
+[ -n "$ARG_SPEED" ] && SPEED="$ARG_SPEED"
 
 pick_engine
 alive "$HOST" || {
@@ -323,7 +344,7 @@ URL=$(curl -s -o /dev/null -w '%{url_effective}' -G \
 curl -s -X POST "$URL" -o "$TMP/query.json" || exit 1
 [ -s "$TMP/query.json" ] || { echo "Error: audio_query に失敗しました" >&2; exit 1; }
 
-"$JQ" --argjson sp "$SPEED" '.speedScale=$sp' "$TMP/query.json" > "$TMP/query2.json" || exit 1
+"$JQ" --argjson sp "$SPEED" --argjson tune "$TUNE" '. + $tune | .speedScale=$sp' "$TMP/query.json" > "$TMP/query2.json" || exit 1
 
 curl -s -X POST "$HOST/synthesis?speaker=$SPEAKER" \
   -H 'Content-Type: application/json' -d @"$TMP/query2.json" -o "$TMP/out.wav" || exit 1

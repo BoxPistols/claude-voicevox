@@ -46,6 +46,25 @@ import Foundation
         set { tunings[voice.id] = newValue }
     }
 
+    /// 保存した声。名前はsetNamesのどれか
+    @Published public private(set) var sets: [String: VoiceSet] { didSet { if sets != oldValue { keep(sets, "sets") } } }
+    public static let setNames = ["A", "B", "C", "D", "E"]
+
+    /// 今の声と話し方が、どの名前で保存したものと同じか
+    public var currentSet: String? {
+        let now = VoiceSet(voice: voice, speed: speed, tuning: tuning)
+        return DubController.setNames.first { sets[$0] == now }
+    }
+
+    public func save(as name: String) { sets[name] = VoiceSet(voice: voice, speed: speed, tuning: tuning) }
+    public func forget(_ name: String) { sets[name] = nil }
+
+    public func use(_ set: VoiceSet) {
+        tunings[set.voice.id] = set.tuning
+        speed = set.speed
+        voice = set.voice
+    }
+
     public static let speeds = 0.8...2.0
 
     // MARK: 端末の仕組みを使うもの
@@ -100,6 +119,7 @@ import Foundation
         voice = saved("voice") ?? .standard
         tunings = saved("tunings") ?? [:]
         readings = saved("readings") ?? [:]
+        sets = saved("sets") ?? [:]
     }
 
     /// 画面ができたら呼ぶ。

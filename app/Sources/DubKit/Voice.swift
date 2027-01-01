@@ -76,6 +76,21 @@ public struct Tuning: Codable, Equatable, Sendable {
     public static let pauseRange = 0.0...2.0
 }
 
+/// 名前を付けて残した声。声と話し方と速さをまとめて切り替える。
+public struct VoiceSet: Codable, Equatable, Sendable {
+    public var voice: Voice
+    public var speed: Double
+    public var tuning: Tuning
+
+    public init(voice: Voice, speed: Double, tuning: Tuning) {
+        self.voice = voice
+        self.speed = speed
+        self.tuning = tuning
+    }
+
+    public var name: String { "\(voice.name) \(String(format: "%.1f", speed))倍" }
+}
+
 /// 声を作るもの。Macでは別に開いてあるアプリ、iPhoneではアプリに組み込んだ部品が受け持つ。
 public protocol VoiceMaker: Sendable {
     func isRunning() async -> Bool

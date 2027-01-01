@@ -546,6 +546,41 @@ import XCTest
         XCTAssertEqual(next.tuning.pitch, -0.05)
     }
 
+    /// 保存した声は、話し方と速さもまとめて切り替わる。次に開いたときも残る
+    func testSwitchesBetweenSavedVoices() async throws {
+        makeController(speed: 1)
+        await wait(5, "声の一覧が届く") { controller.voices.count > 5 }
+        XCTAssertNil(controller.currentSet)
+        controller.save(as: "A")
+        XCTAssertEqual(controller.currentSet, "A")
+        let first = controller.voice
+        controller.voice = controller.voices.first { $0.speaker == "青山龍星" }!
+        controller.speed = 1.5
+        controller.tuning.pitch = -0.05
+        XCTAssertNil(controller.currentSet)
+        controller.save(as: "B")
+        controller.use(controller.sets["A"]!)
+        XCTAssertEqual(controller.voice, first)
+        XCTAssertEqual(controller.speed, 1)
+        XCTAssertEqual(controller.currentSet, "A")
+        // 同じ声で話し方だけが違うものも、別の名前で残せる
+        controller.use(controller.sets["B"]!)
+        controller.tuning = Tuning(pitch: 0.05, pause: 0.5)
+        controller.save(as: "C")
+        controller.use(controller.sets["B"]!)
+        XCTAssertEqual(controller.tuning, Tuning(pitch: -0.05))
+        XCTAssertEqual(controller.currentSet, "B")
+        await wait(5, "切り替えた声で、短い文を読む") { sample.count > 0 }
+        let last = try await server.requests("/synthesis").last
+        XCTAssertEqual((last?["query"] as? [String: String])?["speaker"], "13")
+        XCTAssertEqual((last?["body"] as? [String: Any])?["speedScale"] as? Double, 1.5)
+        controller.forget("A")
+        let next = DubController(stage: stage, output: SilentOutput(), sampleOutput: SilentOutput(),
+                                 defaults: defaults, cacheFolder: folder)
+        XCTAssertEqual(next.sets.keys.sorted(), ["B", "C"])
+        XCTAssertEqual(next.currentSet, "B")
+    }
+
     func testRealSound() async throws {
         let engine = VoiceEngine(.voicevox, address: server.address), output = AudioOutput()
         func start(_ text: String) async throws -> Double {

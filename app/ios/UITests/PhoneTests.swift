@@ -56,6 +56,9 @@ import XCTest
         openVideo("japanese001")
         button("里石ユカ").tap()
         expect(app.sliders["高さ"])
+        app.buttons["保存"].tap()
+        button("Aに保存").tap()
+        expect(button("A 里石ユカ"), "isSelected == true")
         shoot("5-voice")
         let search = app.searchFields.firstMatch
         search.tap()
@@ -68,6 +71,14 @@ import XCTest
         launch()
         expect(button("青山龍星"))
         openVideo("japanese001")
+        // 保存した声には、動画を見たまま、メニューから替えられる
+        app.buttons["メニュー"].tap()
+        let saved = button("A 里石ユカ")
+        expect(saved)
+        shoot("6-saved")
+        saved.tap()
+        expect(button("里石ユカ"))
+        expect(line)
     }
 
     /// 英語から吹き替えられた動画は、元の英語の字幕を訳して読む

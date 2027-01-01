@@ -97,8 +97,11 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(" ".join(parts), " ".join(c[2] for c in cues))
 
 
+KEY = "12345678-1234-1234-1234-123456789012:fx"
+
+
 class Engine(BaseHTTPRequestHandler):
-    speeds, count, translations, reject_style, busy = [], 0, [], False, 0
+    speeds, queries, count, translations, reject_style, busy = [], [], 0, [], False, 0
 
     def reply(self, body, code=200):
         self.send_response(code)
@@ -107,6 +110,12 @@ class Engine(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/v2/usage":
+            if self.headers["Authorization"] != "DeepL-Auth-Key " + KEY:
+                return self.reply(b"{}", 403)
+            return self.reply(b'{"character_count": 1200, "character_limit": 500000}')
+        if self.path == "/speakers":
+            return self.reply(json.dumps([{"name": "青山龍星", "styles": [{"name": "ノーマル", "id": 13}]}]).encode())
         self.reply(b'"0.0"')
 
     def do_POST(self):
@@ -129,6 +138,7 @@ class Engine(BaseHTTPRequestHandler):
             return self.reply(b"{}", 503)
         Engine.count += 1
         Engine.speeds.append(json.loads(body)["speedScale"])
+        Engine.queries.append({**json.loads(body), "speaker": parse_qs(url.query)["speaker"][0]})
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(24000)
@@ -144,6 +154,7 @@ class CommandTest(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         Engine.speeds, Engine.count, Engine.translations, Engine.reject_style, Engine.busy = [], 0, [], False, 0
+        Engine.queries = []
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.addCleanup(self.server.server_close)
@@ -261,6 +272,79 @@ esac''')
         self.assertEqual(ask(), "126")
         self.vv("config", "ytSpeaker", 30)
         self.assertEqual(ask(), "30")
+
+    def test_saved_voices_are_switched_by_name(self):
+        del self.env["VV_SPEED"]
+        self.env["VV_AIVIS_HOST"] = self.env["VV_HOST"]
+        saved = self.vv("voice", "a", "-s", 13, "--speed", 1.4, "--pitch", -0.03, "--pause", 0.8)
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertIn("青山龍星（ノーマル）", saved.stdout)
+        self.vv("voice", "B", "-e", "aivis", "-s", 13, "--intonation", 0.5)
+        self.assertEqual([line[:3] for line in self.vv("voice").stdout.splitlines()], ["* A", "  B"])
+
+        def sound(*args):
+            """読ませて、エンジンに届いた声の設定を返す"""
+            done = self.vv(*args)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return Engine.queries[-1]
+
+        tuned = {"speaker": "13", "speedScale": 1.4, "pitchScale": -0.03, "intonationScale": 1.0,
+                 "pauseLengthScale": 0.8, "postPhonemeLength": 0.08}
+        self.assertEqual(sound("yt", self.text), tuned)
+        self.assertEqual(sound("yt", self.text, "--voice", "b"),
+                         {**tuned, "speedScale": 1.3, "pitchScale": 0.0, "intonationScale": 0.5, "pauseLengthScale": 1.0, "postPhonemeLength": 0.1})
+        self.assertEqual(Engine.count, 6)  # 別の声で作った音声は使い回さない
+        self.assertEqual(sound("yt", self.text, "--speed", 2)["speedScale"], 2)
+        self.vv("voice", "A", "--speed", 1.6)  # 変えた項目のほかは残る
+        self.assertEqual(sound("yt", self.text), {**tuned, "speedScale": 1.6})
+        self.vv("voice", "B")
+        self.text.write_text("まだ読んでいない文です\n", encoding="utf-8")
+        self.assertEqual(sound("yt", self.text)["intonationScale"], 0.5)
+        self.vv("voice", "off")
+        self.assertEqual(sound("yt", self.text), {"speaker": "126", "speedScale": 1.3})
+        self.vv("voice", "A", "--delete")
+        self.assertEqual(list(json.loads((self.dir / "config.json").read_text())["voices"]), ["B"])
+
+    def test_wrong_voices_are_refused(self):
+        self.env["VV_AIVIS_HOST"] = "http://127.0.0.1:9"
+        for args, reason in ((("voice", "A"), "保存されていません"), (("yt", self.text, "--voice", "A"), "保存されていません"),
+                             (("voice", "A", "-s", 99), "話者ID 99 がありません"), (("voice", "A", "-e", "aivis"), "話者IDを指定"),
+                             (("voice", "あ", "-s", 13), "英数字"), (("voice", "A", "-s", 13, "--pitch", 3), "-0.15 から 0.15")):
+            done = self.vv(*args)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(reason, done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
+        self.assertFalse((self.dir / "config.json").exists())
+        # 起動していない声のアプリの声も、番号が分かっていれば保存できる
+        self.assertIn("話者ID 5", self.vv("voice", "A", "-e", "aivis", "-s", 5).stdout)
+        self.assertIn("AivisSpeechに接続できません", self.vv("yt", self.text).stderr)
+
+    def test_deepl_key_is_checked_before_it_is_kept(self):
+        # 本物と同じく「security -i」は標準入力の命令を実行する
+        self.tool("security", """if [ "$1" = -i ]; then sed 's/.*-w "\\(.*\\)"/\\1/' > "$PLAYED.key"
+elif [ -f "$PLAYED.key" ]; then cat "$PLAYED.key"; else exit 44; fi""")
+        def register(text):
+            return subprocess.run([str(ROOT / "bin/vv"), "deepl"], env=self.env, input=text, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, timeout=30)
+        for text, reason in (("\n", "何も入力されていません"), ("短い\n", "ではないようです"), (KEY[:-4] + ":fx\n", "正しくありません")):
+            self.assertIn(reason, register(text).stderr)
+            self.assertFalse((self.dir / "played.key").exists())
+        done = register("  %s \n" % KEY)
+        self.assertIn("登録しました", done.stdout, done.stderr)
+        self.assertNotIn(KEY, done.stdout + done.stderr)
+        self.assertEqual((self.dir / "played.key").read_text().strip(), KEY)
+        # 中身の無い登録は、キーが無いのと同じ。気付けるようにする
+        (self.dir / "played.key").write_text("\n")
+        self.text.write_text("Hello there.\n", encoding="utf-8")
+        self.assertIn("キーが空です", self.vv("yt", self.text, "--script").stderr)
+
+    def test_reasons_given_by_youtube(self):
+        for message, reason in (("ERROR: [youtube:truncated_id] x: Incomplete YouTube ID", "途中で切れています"),
+                                ("ERROR: HTTP Error 429: Too Many Requests", "1時間ほどおいて")):
+            self.tool("yt-dlp", "echo '%s' >&2; exit 1" % message)
+            done = self.vv("yt", "https://youtu.be/abcdefghij")
+            self.assertIn(reason, done.stderr)
+            self.assertNotIn("brew upgrade", done.stderr)
 
     def iphone(self, info='{"title":"題/名","subtitles":{"ja":[]}}', lines=("字幕です",)):
         srt = self.dir / "a.srt"

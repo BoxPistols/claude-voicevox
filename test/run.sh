@@ -32,6 +32,12 @@ bin/vv -e >/dev/null 2>&1 & P=$!; for _ in $(seq 30); do kill -0 $P 2>/dev/null 
 if kill $P 2>/dev/null; then R=終わらない; else wait $P; R=$?; fi; is "値の無い -e は断って終わる" "$R" "1"
 is "engines の表示" "$(bin/vv engines | tail -1)" "使われる方: VOICEVOX (設定: auto)"
 
+bin/vv voice a -e aivis -s 888753760 --speed 1.6 --pitch -0.03 >/dev/null 2>&1   # 接続先は c.json の aivisHost
+bin/vv --voice a "く"; is "保存した声で読む" "$(last)" "aivis 888753760 1.6 く"
+bin/vv --voice A --speed 1.1 "け"; is "保存した声の速さだけを変える" "$(last)" "aivis 888753760 1.1 け"
+bin/vv "こ"; is "--voice が無ければ、今までの声で読む" "$(last)" "voicevox 3 1.3 こ"
+bin/vv --voice z "さ" 2>/dev/null; is "保存していない声は断る" "$?" "1"
+
 L=$(printf 'あ%.0s' $(seq 60))   # 偽の VOICEVOX は1文字0.1秒
 conf $UP ',"maxSeconds":2'
 bin/vv --short --speed 1 "一つ目の文です。二つ目の文です。三つ目の文です。"; is "目安に近い文までを読む" "$(last)" "voicevox 3 1 一つ目の文です。二つ目の文です。"

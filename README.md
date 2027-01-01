@@ -98,6 +98,8 @@ vv engines                           # どちらが起動していて、どち�
 | `vv queue` | 順番待ちの一覧を出す |
 | `vv yt URL` | YouTube動画の字幕を読み直す（[docs/youtube.md](docs/youtube.md)） |
 | `vv iphone on` / `off` / `status` | iPhoneから送ったURLを音声にして返す（[docs/youtube.md](docs/youtube.md#iphoneで聴く)） |
+| `vv voice A` | 動画を読む声を、保存したA・B・Cなどに切り替える（[保存のしかた](docs/youtube.md#声を保存して切り替える)） |
+| `vv deepl` | 海外の動画を訳すDeepLのAPIキーを登録する |
 | `vv config ytSpeaker ID` | `vv yt`で使う話者を変える（既定は126の里石ユカ） |
 | `vv config show` | 今の設定を出す |
 | `vv config engine 名前` | `auto`（既定）・`voicevox`・`aivis`のどれかに決める |

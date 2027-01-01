@@ -30,18 +30,44 @@ URLは引用符で囲みます。zshでは`?`がファイル名の検索に使�
 話速は`vv`の設定を使います。その回だけ変えるときは`-s`と`--speed`を付けます。
 止めるときは`Ctrl-C`か`vv cancel`です。どちらも、続きから聴くための番号を表示します。
 
+## 声を保存して切り替える
+
+声、速さ、高さ、抑揚、間の組み合わせに、A・B・Cなどの名前を付けて残せます。
+
+```bash
+vv -e voicevox -l                                      # VOICEVOXの話者IDを調べる
+vv -e aivis -l                                         # AivisSpeechの話者IDを調べる
+vv voice A -s 13 --speed 1.4 --pitch -0.03             # Aに保存する
+vv voice B -e aivis -s 888753760 --speed 1.3           # AivisSpeechの声をBに保存する
+vv --voice A "この声で動画を読みます"                  # 短い文で試す
+vv voice A                                             # 動画を読む声をAにする
+vv yt "https://www.youtube.com/watch?v=..." --voice B  # その回だけBで聴く
+```
+
+`vv voice`で一覧を表示し、`vv voice A --speed 1.5`のように一部だけを直せます。`vv voice off`で、元の声に戻します。
+最初に保存した声は、そのまま動画を読む声になります。`vv iphone`にも使います。アプリの声替えで保存した声とは別です。
+
+| 調整 | 範囲 | VOICEVOX | AivisSpeech |
+| --- | --- | --- | --- |
+| `--speed` | 0.5〜2.0 | 速さ | 速さ |
+| `--pitch` | -0.15〜0.15 | 声の高さ | 変えると音質が下がる。低い声の話者を選ぶほうがよい |
+| `--intonation` | 0〜2 | 抑揚の大きさ | 感情の強さ。上げすぎると発声が崩れる |
+| `--pause` | 0〜2 | 間の長さ | 文と文の間だけに効く |
+
+AivisSpeechでの違いは、[AivisSpeech Engineの説明](https://github.com/Aivis-Project/AivisSpeech-Engine#voicevox-api-との互換性について)によります。
+
 ## 海外の動画を日本語で聴く
 
 DeepLのAPIキーを登録すると、日本語字幕の無い動画を訳してから読みます。使い方は日本語の動画と同じです。
 
 ```bash
-security add-generic-password -a "$USER" -s vv-deepl -w
+vv deepl
 ```
 
 海外の動画を初めて聴く前に、1回だけ行います。キーは[DeepLのAPIキーの画面](https://www.deepl.com/your-account/keys)でコピーします。
-入力を2回求められるので、同じキーを貼り付けます。貼り付けても画面には何も表示されません。
-`security find-generic-password -s vv-deepl`で、キーを表示せずに登録の有無を確かめられます。
-登録し直すときは末尾を`-U -w`にし、消すときは`security delete-generic-password -s vv-deepl`を使います。
+「キー:」と出たら貼り付けて、Enterを押します。貼り付けても画面には何も表示されません。
+使えるキーかどうかをDeepLに確かめてから登録します。登録し直すときも同じコマンドです。
+消すときは`security delete-generic-password -s vv-deepl`を使います。
 
 ```bash
 vv yt "https://www.youtube.com/watch?v=..." --script

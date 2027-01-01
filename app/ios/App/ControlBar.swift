@@ -111,7 +111,9 @@ struct ControlBar: View {
     }
 
     private var speed: some View { SpeedMenu(speed: controller.speed, controller: controller) }
-    private var more: some View { MoreMenu(isReading: isReading, canGoBack: stage.canGoBack, model: model, stage: stage) }
+    private var more: some View {
+        MoreMenu(isReading: isReading, canGoBack: stage.canGoBack, sets: controller.sets, currentSet: controller.currentSet, model: model, stage: stage)
+    }
 }
 
 // 操作の欄は、文が進むたびに描き直される。開いているメニューの項目まで作り直されると、押しても選べないことがある。
@@ -143,11 +145,20 @@ private struct SpeedMenu: View {
 private struct MoreMenu: View {
     let isReading: Bool
     let canGoBack: Bool
+    let sets: [String: VoiceSet]
+    let currentSet: String?
     let model: AppModel
     let stage: WebStage
 
     var body: some View {
         Menu {
+            // 動画を見ながら、2回押すだけで替えられるようにする
+            ForEach(sets.keys.sorted(), id: \.self) { name in
+                if let set = sets[name] {
+                    Toggle("\(name) \(set.name)", isOn: Binding(get: { currentSet == name }, set: { _ in model.use(set) }))
+                }
+            }
+            if !sets.isEmpty { Divider() }
             Button("声を選ぶ", systemImage: "person.wave.2") { model.sheet = .voice }
             Button("台本", systemImage: "text.quote") { model.sheet = .script }.disabled(!isReading)
             Divider()

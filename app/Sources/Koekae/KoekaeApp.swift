@@ -97,6 +97,15 @@ struct MainCommands: Commands {
             }
             .disabled(controller.script.isEmpty)
             Divider()
+            ForEach(Array(DubController.setNames.enumerated()), id: \.element) { index, name in
+                let set = controller.sets[name]
+                Toggle("\(name)　\(set?.name ?? "空き")", isOn: Binding { controller.currentSet == name } set: { _ in
+                    if let set { controller.use(set) }
+                })
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+                .disabled(set == nil)
+            }
+            Divider()
             Button("速くする") { controller.changeSpeed(by: 0.1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
             Button("遅くする") { controller.changeSpeed(by: -0.1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
         }

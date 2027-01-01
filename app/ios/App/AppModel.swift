@@ -24,7 +24,7 @@ import UIKit
     let controller: DubController
     private let maker: DeviceVoice
     /// 選んだ声。データが届いてから、実際に切り替える
-    private var wanted: Voice?
+    private var wanted: VoiceSet?
     private var wasPlaying = false
     private var watching: Set<AnyCancellable> = []
 
@@ -79,17 +79,25 @@ import UIKit
 
     // MARK: 声
 
-    /// 声を選ぶ。データが無ければ、取得してから切り替える。
+    /// 声を選ぶ。速さは今のままにする。
     func choose(_ voice: Voice) {
-        guard let pack = VoicePack.containing(voice) else { return }
-        wanted = voice
+        switchVoice(to: VoiceSet(voice: voice, speed: controller.speed, tuning: Tuning())) { $0.voice = voice }
+    }
+
+    /// 保存した声に切り替える。
+    func use(_ set: VoiceSet) { switchVoice(to: set) { $0.use(set) } }
+
+    /// データが無ければ、取得してから切り替える。
+    private func switchVoice(to set: VoiceSet, _ apply: @escaping (DubController) -> Void) {
+        guard let pack = VoicePack.containing(set.voice) else { return }
+        wanted = set
         Task {
             let isReady = await store.download(pack)
             if isReady { await controller.loadVoices() }
-            guard wanted == voice else { return } // 待つ間に、別の声を選んだ
+            guard wanted == set else { return } // 待つ間に、別の声を選んだ
             wanted = nil
             guard isReady else { return }
-            controller.voice = voice
+            apply(controller)
             // 声のデータが無くて止まっていた動画を始める
             if case .failed(let problem) = controller.status, problem.remedy == .chooseVoice { controller.retry() }
         }

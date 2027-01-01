@@ -51,6 +51,7 @@ struct VoiceSheet: View {
 
     private var current: some View {
         Section {
+            VoiceSets(controller: controller, model: model).separatorFromLeading()
             HStack {
                 Text(controller.voice.name).font(.headline)
                 Spacer()
@@ -105,6 +106,53 @@ private extension View {
 extension VoicePack {
     /// 「60 MB」
     var size: String { bytes.formatted(.byteCount(style: .file)) }
+}
+
+/// 保存した声。A〜Eを押すと、声と話し方と速さがまとめて切り替わる。
+private struct VoiceSets: View {
+    @ObservedObject var controller: DubController
+    let model: AppModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(DubController.setNames, id: \.self) { name in
+                let set = controller.sets[name], isCurrent = controller.currentSet == name
+                Button { if let set { model.use(set) } } label: {
+                    Text(name)
+                        .fontWeight(.semibold)
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(isCurrent ? AnyShapeStyle(.white) : set == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                        .background(isCurrent ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary), in: .rect(cornerRadius: 10))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(set == nil)
+                .accessibilityLabel("\(name) \(set?.name ?? "空き")")
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+            saving
+        }
+    }
+
+    private var saving: some View {
+        Menu("保存") {
+            ForEach(DubController.setNames, id: \.self) { name in
+                Button(controller.sets[name].map { "\(name)を置き換える（\($0.name)）" } ?? "\(name)に保存") { controller.save(as: name) }
+            }
+            if !controller.sets.isEmpty {
+                Divider()
+                Menu("空にする") {
+                    ForEach(controller.sets.keys.sorted(), id: \.self) { name in
+                        Button("\(name)（\(controller.sets[name]?.name ?? "")）", role: .destructive) { controller.forget(name) }
+                    }
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .frame(minHeight: 44)
+        .accessibilityHint("今の声、話し方、速さに名前を付けて残します")
+    }
 }
 
 private struct TuningSlider: View {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vv yt - YouTube動画の字幕を、VOICEVOXの声で読み直す。
+"""vv yt - YouTube動画の字幕を、VOICEVOXかAivisSpeechの声で読み直す。
 
 元の音声は加工しない。字幕を文に区切り、1文ずつ合成しながら順に再生する。
 macOS標準のPython 3.9で動くよう、標準ライブラリだけを使う。
@@ -7,6 +7,8 @@ macOS標準のPython 3.9で動くよう、標準ライブラリだけを使う�
 
 import argparse
 import fcntl
+import functools
+import getpass
 import hashlib
 import html
 import json
@@ -37,8 +39,14 @@ LOCK = STATE / "speak.lock"
 TAG = "vv-yt"
 
 CHECK_SENTENCES = 10
-BUSY = (429, 502, 503, 504)  # 文のせいではなく、VOICEVOXの側の都合で断られたとき
-NOTHING_MADE = "1文も合成できませんでした。話者ID %d があるか 'vv -l' で確かめてください"
+BUSY = (429, 502, 503, 504)  # 文のせいではなく、声のアプリの側の都合で断られたとき
+NOTHING_MADE = "1文も合成できませんでした。話者ID %d があるか 'vv -e %s -l' で確かめてください"
+# 声のアプリの名前、設定の項目、環境変数、既定の接続先
+ENGINES = {"voicevox": ("VOICEVOX", "host", "VV_HOST", "http://127.0.0.1:50021"),
+           "aivis": ("AivisSpeech", "aivisHost", "VV_AIVIS_HOST", "http://127.0.0.1:10101")}
+# 話し方の調整。値は、何もしないときの値と、選べる範囲
+TUNING = {"pitch": (0.0, -0.15, 0.15), "intonation": (1.0, 0.0, 2.0), "pause": (1.0, 0.0, 2.0)}
+SPEEDS = (0.5, 2.0)
 
 
 class UserError(Exception):
@@ -50,7 +58,7 @@ class Unsupported(UserError):
 
 
 class EngineDown(UserError):
-    """VOICEVOXが応答しない。起動すれば続けられる。"""
+    """声のアプリが応答しない。起動すれば続けられる。"""
 
 
 def log(message):
@@ -195,12 +203,53 @@ STYLE = [
 ]
 
 
+@functools.lru_cache(maxsize=None)
 def deepl_key():
-    key = os.environ.get("DEEPL_AUTH_KEY")
+    key = os.environ.get("DEEPL_AUTH_KEY", "").strip()
     if not key and shutil.which("security"):
-        key = subprocess.run(["security", "find-generic-password", "-s", "vv-deepl", "-w"],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
-    return (key or "").strip()
+        found = subprocess.run(["security", "find-generic-password", "-s", "vv-deepl", "-w"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        key = found.stdout.strip()
+        if found.returncode == 0 and not key:
+            log("登録されているDeepLのAPIキーが空です。'vv deepl' で登録し直してください")
+    return key
+
+
+def deepl_host(key):
+    return os.environ.get("VV_DEEPL_HOST") or (
+        "https://api-free.deepl.com" if key.endswith(":fx") else "https://api.deepl.com")
+
+
+def register_deepl():
+    """キーを1回だけ貼り付けてもらい、使えることを確かめてからキーチェーンに入れる。"""
+    if not shutil.which("security"):
+        raise UserError("キーの登録にはmacOSのキーチェーンが必要です")
+    log("DeepLのAPIキーを貼り付けて、Enterを押してください。画面には何も表示されません")
+    log("  キーの画面: https://www.deepl.com/your-account/keys")
+    typed = getpass.getpass("キー: ") if sys.stdin.isatty() else sys.stdin.readline()
+    key = re.sub(r"\s", "", typed)
+    if not key:
+        raise UserError("何も入力されていません。キーをコピーしてから、もう一度 'vv deepl' を実行してください")
+    if not re.fullmatch(r"[\w:-]{20,80}", key, re.ASCII):
+        raise UserError("DeepLのAPIキーではないようです (%d文字)。コピーし直してください" % len(key))
+    request = urllib.request.Request(deepl_host(key) + "/v2/usage", headers={"Authorization": "DeepL-Auth-Key " + key})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            usage = json.loads(response.read())
+    except urllib.error.HTTPError as e:
+        raise UserError("DeepLのAPIキーが正しくありません" if e.code == 403 else
+                        "DeepLで確かめられませんでした (HTTP %d)。時間をおいて試してください" % e.code)
+    except OSError as e:
+        raise UserError("DeepLに接続できません: %s" % e)
+    # 引数で渡すと、ほかのプログラムから見えるため、標準入力から渡す
+    command = 'add-generic-password -U -a "%s" -s vv-deepl -w "%s"\n' % (getpass.getuser(), key)
+    done = subprocess.run(["security", "-i"], input=command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    saved = subprocess.run(["security", "find-generic-password", "-s", "vv-deepl", "-w"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
+    if saved != key:
+        raise UserError("キーチェーンに登録できませんでした: %s" % done.stderr.strip())
+    print("登録しました。今月の利用: %s / %s文字" % (usage.get("character_count", "?"), usage.get("character_limit", "?")))
+    return 0
 
 
 def paragraphs(cues):
@@ -218,8 +267,7 @@ def paragraphs(cues):
 
 
 def deepl(key, text, context):
-    host = os.environ.get("VV_DEEPL_HOST") or (
-        "https://api-free.deepl.com" if key.endswith(":fx") else "https://api.deepl.com")
+    host = deepl_host(key)
     body = {"text": [text], "target_lang": "JA", "context": context, "formality": "prefer_more",
             "split_sentences": "nonewlines", "model_type": "prefer_quality_optimized",
             "custom_instructions": STYLE}
@@ -258,7 +306,7 @@ def translate(cues, title, slot):
             return cached["text"]
     key = deepl_key()
     if not key:
-        raise UserError("日本語以外の字幕です。訳すにはDeepLのAPIキーを登録してください (docs/youtube.md)")
+        raise UserError("日本語以外の字幕です。訳すには 'vv deepl' でDeepLのAPIキーを登録してください")
     log("DeepLで日本語に訳しています… (%d文字)" % sum(map(len, source)))
     # 段落は別々に訳されるため、題名と直前の段落を文脈として渡す (文脈は課金対象外)
     contexts = ["%s\n\n%s" % (title, source[i - 1] if i else "") for i in range(len(source))]
@@ -304,6 +352,11 @@ def yt_dlp(args):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if done.returncode != 0:
         detail = done.stderr.strip().splitlines()
+        if "truncated_id" in done.stderr:
+            raise Unsupported("URLが途中で切れています。動画の「共有」からコピーし直してください")
+        if "429" in done.stderr:
+            hint = "" if deepl_key() else "。海外の動画は、'vv deepl' でキーを登録すると断られにくくなります"
+            raise UserError("YouTubeが混み合っていて、断られました。1時間ほどおいて試してください" + hint)
         raise UserError("動画の情報か字幕を取得できませんでした\n  %s\n  'brew upgrade yt-dlp' で直ることがあります"
                         % (detail[-1] if detail else "原因不明"))
     return done.stdout
@@ -350,16 +403,21 @@ def fetch(url, refresh):
 
 # ---- 合成 ----
 
-class Voicevox:
-    def __init__(self, host, speaker, speed, chunks):
-        self.host, self.speaker, self.speed, self.chunks = host.rstrip("/"), speaker, speed, chunks
+class Engine:
+    """VOICEVOXかAivisSpeech。どちらも同じ形式のAPIを持つ。"""
+
+    def __init__(self, voice, chunks):
+        self.kind, self.name = voice["engine"], ENGINES[voice["engine"]][0]
+        self.host, self.chunks = voice["host"].rstrip("/"), chunks
+        self.speaker, self.speed = int(voice["speaker"]), float(voice["speed"])
+        self.tuning = {k: float(voice[k]) for k in TUNING}
         self.spent = self.made = 0.0
 
     def check(self):
         try:
             urllib.request.urlopen(self.host + "/version", timeout=3).close()
         except OSError:
-            raise EngineDown("VOICEVOXに接続できません (%s)。アプリを起動してください" % self.host)
+            raise EngineDown("%sに接続できません (%s)。アプリを起動してください" % (self.name, self.host))
 
     def _post(self, path, params, body=None):
         request = urllib.request.Request(
@@ -377,13 +435,21 @@ class Voicevox:
 
     def synthesize(self, text, reuse=True):
         # 話者の番号はエンジンごとに付くので、どのエンジンで作ったかも区別する
-        key = hashlib.sha256(json.dumps([self.host, self.speaker, self.speed, text]).encode()).hexdigest()[:24]
+        parts = [self.host, self.speaker, self.speed, text]
+        tuned = any(self.tuning[k] != usual for k, (usual, _, _) in TUNING.items())
+        if tuned:
+            parts.append(sorted(self.tuning.items()))
+        key = hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:24]
         target = self.chunks / (key + ".wav")
         if reuse and target.exists():
             return target
         began = time.monotonic()
         query = json.loads(self._post("/audio_query", {"text": text, "speaker": self.speaker}))
         query["speedScale"] = self.speed
+        if tuned:
+            # 文と文の間も「間」に合わせる (アプリと同じ)
+            query.update(pitchScale=self.tuning["pitch"], intonationScale=self.tuning["intonation"],
+                         pauseLengthScale=self.tuning["pause"], postPhonemeLength=round(0.1 * self.tuning["pause"], 3))
         audio = self._post("/synthesis", {"speaker": self.speaker}, json.dumps(query).encode())
         # 途中で止めても壊れた音声が残らないよう、書き終えてから名前を変える
         part = target.with_name("%s.%d.part" % (key, os.getpid()))
@@ -550,31 +616,155 @@ def export(paths, out):
 
 # ---- 入口 ----
 
-def settings():
-    # 動画は長く聴くので、話者はvv本体の設定と分ける。126は里石ユカ
-    values = {"speaker": 126, "speed": 1.3, "host": "http://127.0.0.1:50021"}
+def load_config():
     try:
         saved = json.loads(CONFIG.read_text(encoding="utf-8"))
-        saved["speaker"] = saved.get("ytSpeaker")
-        values.update({k: saved[k] for k in values if saved.get(k) is not None})
+        return saved if isinstance(saved, dict) else {}
     except (OSError, ValueError):
-        pass
-    for key in values:
+        return {}
+
+
+def settings(name=None):
+    """声の設定。A・Bなどの名前があればその声、無ければ 'vv voice' で選んだ声、それも無ければytSpeakerの声。"""
+    config = load_config()
+    # 動画は長く聴くので、話者はvv本体の設定と分ける。126は里石ユカ
+    values = {"engine": "voicevox", "speaker": config.get("ytSpeaker") or 126, "speed": config.get("speed") or 1.3,
+              **{k: usual for k, (usual, _, _) in TUNING.items()}}
+    voices = config.get("voices") or {}
+    name = (name or os.environ.get("VV_VOICE") or config.get("voice") or "").upper()
+    if name and name not in voices:
+        raise UserError("声「%s」は保存されていません。'vv voice' で一覧を表示します" % name)
+    if name:
+        values.update({k: v for k, v in voices[name].items() if k in values})
+    _, key, variable, usual = ENGINES[values["engine"]]
+    values["host"] = os.environ.get(variable) or config.get(key) or usual
+    for key in ("speaker", "speed"):
         values[key] = os.environ.get("VV_" + key.upper()) or values[key]
     return values
+
+
+# ---- 声の保存と切り替え (vv voice) ----
+
+def describe(voice):
+    parts = [ENGINES[voice["engine"]][0], voice.get("name") or "話者ID %s" % voice["speaker"], "%g倍" % voice["speed"]]
+    for key, label in (("pitch", "高さ%+g"), ("intonation", "抑揚%g"), ("pause", "間%g")):
+        if voice.get(key, TUNING[key][0]) != TUNING[key][0]:
+            parts.append(label % voice[key])
+    return "  ".join(parts)
+
+
+def speaker_name(engine, speaker, config):
+    """話者の名前。声のアプリが起動していなければNone"""
+    name, key, variable, usual = ENGINES[engine]
+    host = (os.environ.get(variable) or config.get(key) or usual).rstrip("/")
+    try:
+        with urllib.request.urlopen(host + "/speakers", timeout=10) as response:
+            speakers = json.loads(response.read())
+    except (OSError, ValueError):
+        return None
+    for person in speakers:
+        for style in person["styles"]:
+            if style["id"] == speaker:
+                return "%s（%s）" % (person["name"], style["name"])
+    raise UserError("%sに話者ID %d がありません。'vv -e %s -l' で一覧を表示します" % (name, speaker, engine))
+
+
+def within(low, high):
+    def check(text):
+        value = float(text)
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError("%g から %g の間で指定してください" % (low, high))
+        return value
+    return check
+
+
+def voice(argv):
+    config = load_config()
+    voices = config.setdefault("voices", {})
+    p = argparse.ArgumentParser(
+        prog="vv voice", description="動画を読む声を A・B・C などの名前で保存し、切り替える",
+        epilog="名前だけなら、その声に切り替える。値を付けると保存する。'vv voice off' で元の声に戻す")
+    p.add_argument("name", nargs="?", help="A、B、C など (英数字)")
+    p.add_argument("-e", "--engine", choices=sorted(ENGINES), help="声のアプリ")
+    p.add_argument("-s", "--speaker", type=int, help="話者ID")
+    p.add_argument("--speed", type=within(*SPEEDS), help="話速 0.5-2.0")
+    p.add_argument("--pitch", type=within(*TUNING["pitch"][1:]), help="高さ -0.15-0.15。低くするなら負の値")
+    p.add_argument("--intonation", type=within(*TUNING["intonation"][1:]), help="抑揚 0-2。AivisSpeechでは感情の強さ")
+    p.add_argument("--pause", type=within(*TUNING["pause"][1:]), help="間の長さ 0-2")
+    p.add_argument("--delete", action="store_true", help="保存した声を消す")
+    args = p.parse_args(argv)
+    given = {k: getattr(args, k) for k in ("engine", "speaker", "speed", *TUNING) if getattr(args, k) is not None}
+
+    def save():
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        save_json(CONFIG, config)
+
+    if not args.name:
+        if given or args.delete:
+            p.error("A、B、C などの名前を指定してください")
+        for name in sorted(voices):
+            print("%s %s  %s" % ("*" if name == config.get("voice") else " ", name, describe(voices[name])))
+        if not voices:
+            print("保存した声はありません。例: vv voice A -s 13 --speed 1.4 --pitch -0.03")
+        elif config.get("voice") not in voices:
+            print("今は、保存した声を使っていません。'vv voice A' のように選びます")
+        return 0
+    name = args.name.upper()
+    if name == "OFF":
+        config.pop("voice", None)
+        save()
+        print("保存した声を使わず、話者ID %s で読みます" % (config.get("ytSpeaker") or 126))
+        return 0
+    if not re.fullmatch(r"[A-Z0-9]{1,10}", name):
+        raise UserError("名前は英数字で10文字までにしてください")
+    if args.delete:
+        if not voices.pop(name, None):
+            raise UserError("声「%s」は保存されていません" % name)
+        if config.get("voice") == name:
+            del config["voice"]
+        save()
+        print("%s を消しました" % name)
+        return 0
+    if given:
+        old = voices.get(name)
+        new = dict(old or {"engine": "voicevox", "speed": float(config.get("speed") or 1.3)})
+        if "engine" in given and given["engine"] != new["engine"]:
+            new.pop("speaker", None)  # 話者の番号は、声のアプリごとに別のもの
+        new.update(given)
+        if "speaker" not in new:
+            raise UserError("-s で話者IDを指定してください。'vv -e %s -l' で一覧を表示します" % new["engine"])
+        if old is None or "speaker" in given or "engine" in given:
+            new["name"] = speaker_name(new["engine"], new["speaker"], config)
+        voices[name] = new
+        if old is None and not config.get("voice"):
+            config["voice"] = name
+        save()
+        print("保存しました: %s  %s" % (name, describe(new)))
+        if new["engine"] == "aivis" and given.get("pause") is not None:
+            log("注意: AivisSpeechでは、「間」は文と文の間だけに効きます")
+        if new["engine"] == "aivis" and given.get("pitch"):
+            log("注意: AivisSpeechでは、高さを変えると音質が下がります。低い声の話者を選ぶほうが自然です")
+        print('試すには: vv --voice %s "この声で動画を読みます"' % name)
+        return 0
+    if name not in voices:
+        raise UserError("声「%s」は保存されていません。例: vv voice %s -s 13 --speed 1.4" % (name, name))
+    config["voice"] = name
+    save()
+    print("動画を読む声: %s  %s" % (name, describe(voices[name])))
+    return 0
 
 
 def parse_args(argv):
     # zshは既定で行末のコメントを引数として渡すため、説明ごと貼り付けても動くようにする
     if "#" in argv:
         argv = argv[:argv.index("#")]
-    base = settings()
     p = argparse.ArgumentParser(
-        prog="vv yt", description="YouTube動画の字幕を、VOICEVOXの声で読み直す")
+        prog="vv yt", description="YouTube動画の字幕を、選んだ声で読み直す")
     p.add_argument("source", metavar="URL|ファイル", help="動画のURL、または字幕ファイル (.srt .vtt .json3 .txt)")
-    p.add_argument("-s", "--speaker", type=int, default=int(base["speaker"]), help="話者ID")
-    p.add_argument("--speed", type=float, default=float(base["speed"]), help="話速 0.5-2.0")
-    p.add_argument("-H", "--host", default=base["host"], help="VOICEVOX engine URL")
+    p.add_argument("-v", "--voice", metavar="A", help="'vv voice' で保存した声で読む")
+    p.add_argument("-s", "--speaker", type=int, help="話者ID")
+    p.add_argument("--speed", type=float, help="話速 0.5-2.0")
+    p.add_argument("-H", "--host", help="声のアプリの接続先")
     p.add_argument("-o", "--out", type=Path, help="再生せず、1つの .wav か .m4a に書き出す")
     p.add_argument("--from", dest="first", type=int, default=1, metavar="N", help="N文目から始める")
     p.add_argument("--script", action="store_true", help="台本だけを表示する")
@@ -586,6 +776,8 @@ def parse_args(argv):
 
 def run(argv):
     args = parse_args(argv)
+    chosen = settings(args.voice)
+    chosen.update({k: getattr(args, k) for k in ("speaker", "speed", "host") if getattr(args, k) is not None})
     if re.match(r"https?://", args.source):
         title, caption, slot = fetch(args.source, args.refresh)
     else:
@@ -608,7 +800,7 @@ def run(argv):
     log("%s (%d文)" % (title, len(sentences)))
     chunks = slot / "chunks"
     chunks.mkdir(parents=True, exist_ok=True)
-    engine = Voicevox(args.host, args.speaker, args.speed, chunks)
+    engine = Engine(chosen, chunks)
     engine.check()
     sentences = sentences[args.first - 1:]
 
@@ -619,11 +811,11 @@ def run(argv):
             except urllib.error.HTTPError:
                 pass  # 再生するときも飛ばす
         if not engine.made:
-            raise UserError(NOTHING_MADE % args.speaker)
+            raise UserError(NOTHING_MADE % (engine.speaker, engine.kind))
         ratio = engine.made / engine.spent
         log("合成 %.1f秒 → 音声 %.1f秒 (再生の%.1f倍の速さ)" % (engine.spent, engine.made, ratio))
         log("途切れずに聴けます" if ratio >= 1.2 else
-            "再生に追いつかず途切れます。-o で書き出してから聴くか、VOICEVOXをGPUモードにしてください")
+            "再生に追いつかず途切れます。-o で書き出してから聴くか、別の声を選んでください")
         return 0
 
     if args.out:
@@ -658,7 +850,7 @@ def run(argv):
         player.close()
 
     if not made:
-        raise UserError(NOTHING_MADE % args.speaker)
+        raise UserError(NOTHING_MADE % (engine.speaker, engine.kind))
     if args.out:
         export(made, args.out)
         print(args.out)
@@ -726,15 +918,15 @@ def wake_engine(engine):
     except EngineDown:
         if not shutil.which("open"):
             raise
-    log("VOICEVOXを起動しています…")
-    opened = subprocess.run(["open", "-gja", "VOICEVOX"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log("%sを起動しています…" % engine.name)
+    opened = subprocess.run(["open", "-gja", engine.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(0 if opened.returncode else 30):  # アプリが入っていなければ、待たずに終える
         time.sleep(2)
         try:
             return engine.check()
         except EngineDown:
             pass
-    raise EngineDown("VOICEVOXを起動できませんでした。アプリを開くと続きから処理します")
+    raise EngineDown("%sを起動できませんでした。アプリを開くと続きから処理します" % engine.name)
 
 
 def make_audio(url, folder):
@@ -745,7 +937,7 @@ def make_audio(url, folder):
         raise Unsupported("字幕から読み上げる文を取り出せませんでした")
     chunks = slot / "chunks"
     chunks.mkdir(exist_ok=True)
-    engine = Voicevox(base["host"], int(base["speaker"]), float(base["speed"]), chunks)
+    engine = Engine(base, chunks)
     wake_engine(engine)
     log("%s (%d文) を合成しています…" % (title, len(sentences)))
     made, missed = [], 0
@@ -755,14 +947,14 @@ def make_audio(url, folder):
             missed = 0
         except urllib.error.HTTPError as e:
             if e.code in BUSY:  # 抜けのある音声を残さず、作った分から続ける
-                raise EngineDown("VOICEVOXが混み合っています (HTTP %d)。後で続きから作ります" % e.code)
+                raise EngineDown("%sが混み合っています (HTTP %d)。後で続きから作ります" % (engine.name, e.code))
             missed += 1
             if missed == 3:
-                raise UserError("3文続けて合成できませんでした (HTTP %d)。VOICEVOXを開き直すか、話者ID %s があるか確かめてください"
-                                % (e.code, base["speaker"]))
+                raise UserError("3文続けて合成できませんでした (HTTP %d)。%sを開き直すか、話者ID %d があるか確かめてください"
+                                % (e.code, engine.name, engine.speaker))
             log("  合成できず、飛ばします: %s" % s[:30])
         except OSError as e:
-            raise EngineDown("合成の途中でVOICEVOXが応答しなくなりました: %s" % e)
+            raise EngineDown("合成の途中で%sが応答しなくなりました: %s" % (engine.name, e))
     if not made:
         raise UserError("1文も合成できませんでした")
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title).strip(" .")[:50] or "動画"
@@ -852,7 +1044,7 @@ def iphone_on():
     # launchdは利用者のシェル設定を読まないため、今の環境を書き込んでおく
     env = {k: v for k, v in os.environ.items() if k == "PATH" or k.startswith("VV_")}
     if os.environ.get("DEEPL_AUTH_KEY"):
-        log("注意: 環境変数のDeepLキーは常駐処理に渡しません。キーチェーンに登録してください (docs/youtube.md)")
+        log("注意: 環境変数のDeepLキーは常駐処理に渡しません。'vv deepl' で登録してください")
     plist = agent_file()
     plist.parent.mkdir(parents=True, exist_ok=True)
     with open(plist, "wb") as f:
@@ -910,6 +1102,10 @@ def main():
     try:
         if sys.argv[1:2] == ["iphone"]:
             return iphone(sys.argv[2:])
+        if sys.argv[1:2] == ["voice"]:
+            return voice(sys.argv[2:])
+        if sys.argv[1:2] == ["deepl"]:
+            return register_deepl()
         return run(sys.argv[1:])
     except UserError as e:
         log("Error: %s" % e)
