@@ -450,6 +450,18 @@ final class DubSessionTests: XCTestCase {
         XCTAssertEqual(phase, .failed(Problem("止まりました")))
     }
 
+    /// 映像を止めている間に続けられなくなっても、その後の処理で理由を消さない
+    func testReasonSurvivesTheStepInProgress() async {
+        make(evenScript(8), speak: { _ in throw Problem("止まりました") })
+        await session.begin()
+        stage.duringPause = { [unowned self] in
+            for _ in 0..<200 where session.phase != .failed(Problem("止まりました")) { await Task.yield() }
+        }
+        await play(5)
+        XCTAssertEqual(session.phase, .failed(Problem("止まりました")))
+        XCTAssertTrue(session.wasPlaying, "やり直すと、映像も動かす")
+    }
+
     func testStopsWithAReasonWhenNothingCanBeRead() async {
         make(evenScript(8), speak: { _ in throw Unreadable(Problem("この声では読めません", .chooseVoice)) })
         await session.begin()

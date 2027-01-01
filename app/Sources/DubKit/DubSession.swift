@@ -225,6 +225,9 @@ public final class DubSession {
 
     // MARK: 0.1秒ごとの判断
 
+    /// 動画を動かすのを待つ間に止められたら、もう変えない。続けられなくなった理由を消してしまう
+    private func enter(_ new: Phase) { if isRunning { phase = new } }
+
     /// 次に見るまでの秒数を返す。
     func tick() async -> Double {
         guard let video = await stage.state(), isRunning else { return 0.2 }
@@ -238,7 +241,7 @@ public final class DubSession {
             moved.at = now()
             if phase != .advert {
                 output.pause()
-                phase = .advert
+                enter(.advert)
                 await letGo() // 声を待って止めたのと同時に始まった広告も、流す
             }
             return 0.2
@@ -248,7 +251,7 @@ public final class DubSession {
             rate = 1
             // 広告の出入りでも再生位置は動く。利用者の操作とは数えない
             if knownSeeks != nil { knownSeeks = video.seeks }
-            phase = speaking == nil ? .silent : .speaking
+            enter(speaking == nil ? .silent : .speaking)
             output.resume()
         }
         if video.seeks != knownSeeks {
@@ -264,12 +267,12 @@ public final class DubSession {
             moved.at = now()
             if phase != .paused {
                 output.pause()
-                phase = .paused
+                enter(.paused)
             }
             return 0.15
         }
         if phase == .paused {
-            phase = speaking == nil ? .silent : .speaking
+            enter(speaking == nil ? .silent : .speaking)
             output.resume()
         }
         await restartIfStuck(video)
@@ -310,7 +313,7 @@ public final class DubSession {
             await set(rate: 1)
             await letGo()
             current = nil
-            phase = .finished
+            enter(.finished)
             return 0.3
         }
         guard passages[id.passage].lines != nil else {
@@ -348,7 +351,7 @@ public final class DubSession {
         }
         speaking = (line, line.start...slotEnd(of: line, length: length), length)
         current = id
-        phase = .speaking
+        enter(.speaking)
         await follow(position, speaking!)
         await letGo()
         return min(0.1, length)
@@ -362,14 +365,14 @@ public final class DubSession {
             isHolding = true
             await stage.setPlaying(false)
         }
-        phase = reason
+        enter(reason)
         return 0.05
     }
 
     private func runSilently(_ gap: Double) async -> Double {
         await set(rate: silentRate)
         await letGo()
-        phase = restarts > 0 ? .stalled : .silent
+        enter(restarts > 0 ? .stalled : .silent)
         return min(0.1, max(0.01, gap / silentRate))
     }
 
