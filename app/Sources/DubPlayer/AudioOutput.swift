@@ -10,6 +10,8 @@ import DubKit
         #if os(iOS)
         // 消音スイッチが入っていても鳴らす。混ぜて鳴らす設定にしないと、動画のページの再生と止め合う
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .mixWithOthers)
+        // 音を出す準備には時間がかかる。最初の文を読むときに画面の動きが止まらないよう、裏で済ませておく
+        DispatchQueue.global().async { try? AVAudioSession.sharedInstance().setActive(true) }
         #endif
     }
 

@@ -28,7 +28,7 @@ import XCTest
         expect(video)
         shoot("2-home")
         video.tap()
-        expect(line, isReading(from: 0))
+        expect(reading(from: 0))
         shoot("3-reading")
     }
 
@@ -44,11 +44,10 @@ import XCTest
         let row = button("まず、npmで", in: app.collectionViews)
         expect(row)
         row.tap()
-        // 確かめる間に、次の文へ進んでいることもある
-        expect(app.collectionViews.buttons.matching(NSPredicate(format: "isSelected == true")).firstMatch, isReading(from: 3))
+        expect(reading(from: 3, in: app.collectionViews, "isSelected == true"))
         shoot("4-script")
         closeSheet()
-        expect(line, isReading(from: 3))
+        expect(reading(from: 3))
     }
 
     /// まだ取得していない声は、取得してから切り替わる。次に開いたときも、その声で読む
@@ -135,8 +134,6 @@ import XCTest
         XCUIDevice.shared.orientation = .landscapeLeft
         openVideo("japanese001")
         shoot("15-landscape")
-        app.launch() // 確認中だけ
-        shoot("16-dark-launch") // 確認中だけ
     }
 
     // MARK: 操作
@@ -164,11 +161,12 @@ import XCTest
 
     // MARK: 確かめる
 
-    /// 台本の、その番号から後のどれかの文
-    private func isReading(from first: Int) -> String {
-        let script = ["今日は、React", "これまでは、useMemo", "コンパイラーを入れると", "まず、npm",
-                      "次に、設定ファイル", "これで、キャッシュ", "実際に動かして", "ボタンを押しても"]
-        return "exists == true AND (" + script[first...].map { "label CONTAINS '\($0)'" }.joined(separator: " OR ") + ")"
+    /// 身代わりの動画の、何番目かより後の文を読んでいる行。確かめる間にも次の文へ進むので、どれか1つに当たればよい。
+    /// 文ごとに調べると、そのたびに画面を読み直して何秒もかかるので、1度で調べる
+    private func reading(from first: Int, in place: XCUIElementQuery? = nil, _ mark: String = "identifier == 'line'") -> XCUIElement {
+        let script = ["今日は、React", "これまでは、useMemo", "コンパイラーを入れると", "まず、npm", "次に、設定ファイル", "これで、キャッシュ", "実際に動かして", "ボタンを押しても"]
+        let lines = script[first...].map { "label CONTAINS '\($0)'" }.joined(separator: " OR ")
+        return (place?.buttons ?? app.buttons).matching(NSPredicate(format: "\(mark) AND (\(lines))")).firstMatch
     }
 
     private func expect(_ element: XCUIElement, _ condition: String = "exists == true", within seconds: Double = 60, in shown: XCUIApplication? = nil,

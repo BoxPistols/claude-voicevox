@@ -79,15 +79,12 @@ import XCTest
         #else
         window.close()
         #endif
-        if ProcessInfo.processInfo.environment["KEEP"] != nil { PlayerTests.kept += [window!, stage!] } // 確認中だけ
         // 残しておくと、後の試験の間もページが動画を流し続ける
         (controller, output, stage, window) = (nil, nil, nil, nil)
         server.stop()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
     }
-
-    private static var kept: [AnyObject] = [] // 確認中だけ
 
     private func makeController(speed: Double = 2, engine: URL? = nil) {
         defaults.set(speed, forKey: "speed")

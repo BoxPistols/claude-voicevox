@@ -7,7 +7,6 @@ import Foundation
     public init() {}
 
     public func note(_ text: String) {
-        NSLog("確認: %@", text) // 確認中だけ
         lines.append(Date().formatted(date: .omitted, time: .standard) + "  " + text)
         if lines.count > 300 { lines.removeFirst(100) }
     }

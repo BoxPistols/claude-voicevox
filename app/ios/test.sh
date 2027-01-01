@@ -34,7 +34,7 @@ run() {
   set +e
   xcodebuild "$@" -project Koekae.xcodeproj -scheme KoekaePhone -configuration Release -derivedDataPath .build/test \
     -destination "id=$PHONE" ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES HOME_PAGE=http://127.0.0.1:8765/ 2>&1 |
-    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "error:|warning: .*\.swift|^Test Case .*(passed|failed|skipped)|^声づくり|Executed|\*\* |確認: 映像"
+    tee -a "$OUT/xcodebuild.log" | grep --line-buffered -E "^(/.*|[a-z]+): (fatal )?error:|^error:|\.swift:[0-9:]+ warning:|^Test Case .*(passed|failed|skipped)|^声づくり|Executed|\*\* "
   result=${PIPESTATUS[0]}
   set -e
   return "$result"
@@ -50,10 +50,4 @@ RESULT=0
 LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 480)
 run "画面" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || RESULT=1
 run "部品" test-without-building -only-testing:KoekaePhoneTests "${LIMIT[@]}" || RESULT=1
-# 確認中だけ: 映像が進まない現象がどのくらい起きて、直るかを、処理が混み合う中で繰り返し調べる
-sysctl hw.ncpu hw.memsize; yes >/dev/null & LOAD=$!; yes >/dev/null & LOAD="$LOAD $!"
-PLAIN=-only-testing:KoekaePhoneTests/PlayerTests/testPictureMovesAfterGoingBackAndForthWithPlainFiles
-TEST_RUNNER_KEEP=1 run "くり返し（古いページを残す）" test-without-building "$PLAIN" -test-iterations 12 "${LIMIT[@]}" || true
-run "くり返し（片付ける）" test-without-building "$PLAIN" "${PLAIN%WithPlainFiles}" -test-iterations 10 "${LIMIT[@]}" || true
-kill $LOAD
 exit $RESULT

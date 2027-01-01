@@ -91,6 +91,7 @@ javascript:location.href='koekae:'+location.href
 | VOICEVOXが起動していません | 「VOICEVOXを開く」を押す。開いた後は自動で続く |
 | 今のVOICEVOXに「里石ユカ（つぼみ）」が入っていません | [VOICEVOX](https://voicevox.hiroshiba.jp/)を0.25.2以降にするか、別の声を選ぶ |
 | 字幕を読み込めませんでした | 「もう一度」を押す。続くときは、YouTubeのページの作りが変わった可能性がある |
+| 「動画の読み込みを待っています」が続く | 回線が遅い。空いても進まないときは、上の「再読み込み」を押す |
 | YouTubeの自動翻訳が混み合っています | 時間をおくか、DeepLのAPIキーを登録する |
 | Claude Codeの読み上げと声が重なる | このアプリは`vv`の順番待ちに加わらない。動画を見る間は、ターミナルで`vv off`にする |
 
