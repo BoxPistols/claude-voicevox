@@ -38,7 +38,7 @@ URLは引用符で囲みます。zshでは`?`がファイル名の検索に使�
 vv -e voicevox -l                                      # VOICEVOXの話者IDを調べる
 vv -e aivis -l                                         # AivisSpeechの話者IDを調べる
 vv voice A -s 13 --speed 1.4 --pitch -0.03             # Aに保存する
-vv voice B -e aivis -s 888753760 --speed 1.3           # AivisSpeechの声をBに保存する
+vv voice B -e aivis -s 888753763 --speed 1.3           # AivisSpeechの声をBに保存する
 vv --voice A "この声で動画を読みます"                  # 短い文で試す
 vv voice A                                             # 動画を読む声をAにする
 vv yt "https://www.youtube.com/watch?v=..." --voice B  # その回だけBで聴く
@@ -51,7 +51,7 @@ vv yt "https://www.youtube.com/watch?v=..." --voice B  # その回だけBで聴�
 | --- | --- | --- | --- |
 | `--speed` | 0.5〜2.0 | 速さ | 速さ |
 | `--pitch` | -0.15〜0.15 | 声の高さ | 変えると音質が下がる。低い声の話者を選ぶほうがよい |
-| `--intonation` | 0〜2 | 抑揚の大きさ | 感情の強さ。上げすぎると発声が崩れる |
+| `--intonation` | 0〜2 | 抑揚の大きさ | 感情の強さ。上げすぎると発声が崩れる。「ノーマル」の声では効かない |
 | `--pause` | 0〜2 | 間の長さ | 文と文の間だけに効く |
 
 AivisSpeechでの違いは、[AivisSpeech Engineの説明](https://github.com/Aivis-Project/AivisSpeech-Engine#voicevox-api-との互換性について)によります。

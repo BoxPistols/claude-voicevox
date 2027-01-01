@@ -26,7 +26,11 @@ public struct Video: Equatable, Decodable, Sendable {
     @Published public private(set) var canGoBack = false
     @Published public private(set) var canGoForward = false
     @Published public private(set) var address: URL?
-    @Published public private(set) var loadingFailed = false
+    /// ページを開けなかった理由。開けていればnil
+    @Published public private(set) var loadingProblem: String?
+    public var loadingFailed: Bool { loadingProblem != nil }
+    /// 開けなかったページ。addressは、前に開いたページへ戻っている
+    private var failedPage: URL?
     /// ページを読み込んでいる間の、進み具合 (0〜1)
     @Published public private(set) var progress: Double?
     /// YouTube以外のページを、ふだんのブラウザで開く
@@ -77,7 +81,7 @@ public struct Video: Equatable, Decodable, Sendable {
     }
 
     public func open(_ url: URL) {
-        loadingFailed = false
+        loadingProblem = nil
         webView.load(URLRequest(url: url))
     }
 
@@ -91,8 +95,11 @@ public struct Video: Equatable, Decodable, Sendable {
     }
 
     public func reload() {
-        if loadingFailed || webView.url == nil { open(address ?? home) } else { webView.reload() }
+        if loadingFailed || webView.url == nil { open(failedPage ?? address ?? home) } else { webView.reload() }
     }
+
+    /// 開けなかったページがあれば、開き直す。つながるようになったと思われるときに呼ぶ
+    public func reopenIfFailed() { if loadingFailed { reload() } }
 
     // MARK: 再生プレーヤー (page.js)
 
@@ -177,12 +184,15 @@ extension WebStage: WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
-    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { loadingFailed = false }
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { loadingProblem = nil }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         // 別のページへ移ったための中断は、失敗ではない
         let error = error as NSError
-        if error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled { loadingFailed = true }
+        if error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled {
+            failedPage = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            loadingProblem = error.localizedDescription
+        }
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }

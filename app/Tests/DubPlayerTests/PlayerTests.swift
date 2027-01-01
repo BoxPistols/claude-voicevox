@@ -106,7 +106,10 @@ import XCTest
         controller.start()
     }
 
-    private func open(_ id: String) { stage.open(server.address.appending(path: "watch").appending(queryItems: [URLQueryItem(name: "v", value: id)])) }
+    private func open(_ id: String) { stage.open(page("watch", id)) }
+    private func page(_ path: String, _ id: String) -> URL {
+        server.address.appending(path: path).appending(queryItems: [URLQueryItem(name: "v", value: id)])
+    }
 
     private func wait(_ seconds: Double = 15, _ what: String = "", file: StaticString = #filePath, line: UInt = #line,
                       until done: () async throws -> Bool) async rethrows {
@@ -141,6 +144,19 @@ import XCTest
     private func heardMilliseconds() async throws -> Int? { try await script("window.heard") as? Int }
 
     // MARK: ページの操作
+
+    /// 開けなかったページは、つながるようになってから、同じページを開き直す
+    func testOpensTheSamePageAgainAfterAFailure() async throws {
+        let id = "broken\(UUID().uuidString)"
+        open(id)
+        await wait(30, "失敗を知らせる") { stage.loadingFailed }
+        XCTAssertNotEqual(stage.loadingProblem, "")
+        _ = try await URLSession.shared.data(from: page("repaired", id))
+        stage.reopenIfFailed()
+        await wait(30, "同じページが開く") { !stage.loadingFailed && stage.progress == nil && stage.address == page("watch", id) }
+        let shown = try await script("location.href") as? String
+        XCTAssertEqual(shown, page("watch", id).absoluteString)
+    }
 
     func testReadsCaptionsOfTheVideo() async throws {
         open("dubbed00001")

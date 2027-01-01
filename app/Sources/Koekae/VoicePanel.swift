@@ -41,7 +41,7 @@ struct VoicePanel: View {
                 TuningSlider(name: "抑揚", value: $controller.tuning.intonation, range: Tuning.intonationRange, step: 0.1, format: "%.1f")
                 TuningSlider(name: "間", value: $controller.tuning.pause, range: Tuning.pauseRange, step: 0.1, format: "%.1f")
                 if controller.voice.engine == .aivis {
-                    Text("AivisSpeechの声では、「抑揚」は感情の強さになり、「間」は文と文の間だけに効きます。「高さ」を変えると音質が下がります。")
+                    Text("AivisSpeechの声では、「抑揚」は感情の強さになり（「ノーマル」の声では効きません）、「間」は文と文の間だけに効きます。「高さ」を変えると音質が下がります。")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {

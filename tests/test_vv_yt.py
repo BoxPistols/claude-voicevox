@@ -312,6 +312,8 @@ esac''')
         del self.env["VV_SPEAKER"]
         self.vv("voice", "off")
         self.assertEqual(sound("yt", self.text), {"speaker": "126", "speedScale": 1.3})
+        self.vv("voice", "A", "-e", "aivis", "-s", 13)  # 高さと間は、別の声のアプリには引き継がない
+        self.assertRegex(self.vv("voice").stdout, r"(?m)^  A  AivisSpeech .* 1\.6倍$")
         self.vv("voice", "A", "--delete")
         self.assertEqual(list(json.loads((self.dir / "config.json").read_text())["voices"]), ["B"])
 

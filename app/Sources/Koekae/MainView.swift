@@ -72,7 +72,7 @@ struct MainView: View {
         ContentUnavailableView {
             Label("ページを開けません", systemImage: "wifi.slash")
         } description: {
-            Text("ネットワークにつながっているか確かめてください。")
+            Text("ネットワークにつながっているか確かめてください。\n\(stage.loadingProblem ?? "")")
         } actions: {
             Button("もう一度開く") { stage.reload() }
         }

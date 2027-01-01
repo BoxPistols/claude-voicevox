@@ -99,6 +99,10 @@ class Handler(BaseHTTPRequestHandler):
             if "exp" in query and "pot" not in query:
                 return self.reply(b"")
             return self.reply(captions("ja" if query.get("tlang") == "ja" else query.get("lang", "ja")))
+        if query.get("v", "").startswith("broken") and not any(
+                seen["path"] == "/repaired" and seen["query"] == query for seen in LOG):
+            self.close_connection = True  # 直した (/repaired) と知らせるまでは、答えずに切る
+            return
         if url.path in ("/", "/watch", "/results"):
             return self.reply((HERE / "watch.html").read_bytes(), "text/html; charset=utf-8")
         if url.path in ("/video.mp4", "/parts-video.mp4", "/parts-audio.mp4"):

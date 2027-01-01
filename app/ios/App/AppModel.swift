@@ -114,11 +114,16 @@ import UIKit
         center.publisher(for: AVAudioSession.routeChangeNotification).receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.routeChanged($0) }.store(in: &watching)
         center.publisher(for: UIApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in Task { await self?.lookForLink() } }.store(in: &watching)
+            .sink { [weak self] _ in
+                self?.stage.reopenIfFailed() // 電波の届かない所で開けなかったページ
+                Task { await self?.lookForLink() }
+            }.store(in: &watching)
         center.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { [weak self] _ in self?.controller.setPlaying(false) }.store(in: &watching)
         center.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
             .sink { [weak self] _ in Task { await self?.maker.rest() } }.store(in: &watching)
+        // 最初の画面の後ろで、開けないまま待っていることがある
+        $isWelcoming.filter { !$0 }.sink { [weak self] _ in self?.stage.reopenIfFailed() }.store(in: &watching)
         // 読んでいる間と、声のデータを取得している間は、画面が自動で消えないようにする
         controller.$status.combineLatest(store.$downloads).receive(on: DispatchQueue.main)
             .sink { [weak self] _, downloads in

@@ -706,7 +706,7 @@ def voice(argv):
     p.add_argument("-s", "--speaker", type=int, help="話者ID")
     p.add_argument("--speed", type=within(*SPEEDS), help="話速 0.5-2.0")
     p.add_argument("--pitch", type=within(*TUNING["pitch"][1:]), help="高さ -0.15-0.15。低くするなら負の値")
-    p.add_argument("--intonation", type=within(*TUNING["intonation"][1:]), help="抑揚 0-2。AivisSpeechでは感情の強さ")
+    p.add_argument("--intonation", type=within(*TUNING["intonation"][1:]), help="抑揚 0-2。AivisSpeechでは感情の強さ (ノーマルの声では効かない)")
     p.add_argument("--pause", type=within(*TUNING["pause"][1:]), help="間の長さ 0-2")
     p.add_argument("--delete", action="store_true", help="保存した声を消す")
     args = p.parse_args(argv)
@@ -746,7 +746,9 @@ def voice(argv):
         old = voices.get(name)
         new = dict(old or {"engine": "voicevox", "speed": float(config.get("speed") or 1.3)})
         if "engine" in given and given["engine"] != new["engine"]:
-            new.pop("speaker", None)  # 話者の番号は、声のアプリごとに別のもの
+            # 話者の番号も、高さや抑揚の効き方も、声のアプリごとに違う。速さだけを引き継ぐ
+            for key in ("speaker", *TUNING):
+                new.pop(key, None)
         new.update(given)
         if "speaker" not in new:
             raise UserError("-s で話者IDを指定してください。'vv -e %s -l' で一覧を表示します" % new["engine"])
