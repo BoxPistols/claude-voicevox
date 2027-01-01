@@ -38,7 +38,7 @@ import UIKit
         isWelcoming = store.stored.isEmpty
 
         stage.openOutside = { UIApplication.shared.open($0) }
-        controller.deepLKey = { DeepLKey.read() }
+        controller.deepLKey = { await inBackground { DeepLKey.read() } }
         stage.openHome()
         controller.start()
         watch()
@@ -62,12 +62,12 @@ import UIKit
     /// ほかのアプリでURLをコピーして戻ってきたかを調べる。
     /// 中身を読むと許可を聞かれるので、利用者が貼り付けるまでは、URLらしいかどうかだけを見る
     private func lookForLink() async {
-        let board = UIPasteboard.general, seen = "seenCopy"
-        guard board.changeCount != UserDefaults.standard.integer(forKey: seen) else { return }
-        UserDefaults.standard.set(board.changeCount, forKey: seen)
+        let seen = "seenCopy", count = await inBackground { UIPasteboard.general.changeCount }
+        guard count != UserDefaults.standard.integer(forKey: seen) else { return }
+        UserDefaults.standard.set(count, forKey: seen)
         // コピー元によって、URLとして入っていることも、ただの文字として入っていることもある
-        var isLink = board.hasURLs
-        if !isLink { isLink = (try? await board.detectedPatterns(for: [\.probableWebURL]))?.isEmpty == false }
+        var isLink = await inBackground { UIPasteboard.general.hasURLs }
+        if !isLink { isLink = (try? await UIPasteboard.general.detectedPatterns(for: [\.probableWebURL]))?.isEmpty == false }
         copied = isLink ? .link : .nothing
     }
 

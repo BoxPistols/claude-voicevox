@@ -14,9 +14,17 @@ import XCTest
 /// 音を出さずに、時間だけが進む声。
 @MainActor private final class SilentOutput: VoiceOutput {
     private(set) var count = 0
+    /// 音を出す準備が済んでいるか
+    var isReady = true
+    /// 準備が済む前に、待たれたか
+    private(set) var isAwaited = false
     private var length = 0.0, played = 0.0, startedAt: Double?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
+    func prepare() async {
+        isAwaited = !isReady
+        while !isReady, !Task.isCancelled { try? await Task.sleep(nanoseconds: 20_000_000) }
+    }
     func start(_ audio: Data) throws -> Double {
         length = Double(audio.count - 44) / 48_000
         played = 0
@@ -196,6 +204,19 @@ import XCTest
     func testStartsAVideoThatDoesNotPlayByItself() async throws {
         makeController()
         open("waiting0001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        XCTAssertEqual(controller.current, LineID(0, 0))
+    }
+
+    /// 初めて音を出すときは、準備に時間がかかる
+    func testWaitsUntilTheSoundIsReady() async {
+        output.isReady = false
+        makeController(speed: 1)
+        open("japanese001")
+        await wait(20, "音の準備を待つ") { output.isAwaited }
+        XCTAssertEqual(controller.status, .loading)
+        XCTAssertEqual(output.count, 0)
+        output.isReady = true
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
         XCTAssertEqual(controller.current, LineID(0, 0))
     }
@@ -510,6 +531,7 @@ import XCTest
         let engine = VoiceEngine(.voicevox, address: server.address), output = AudioOutput()
         func start(_ text: String) async throws -> Double {
             let audio = try await engine.speak(text, voice: .standard, speed: 1, tuning: Tuning())
+            await output.prepare()
             do { return try output.start(audio) } catch is Problem { throw XCTSkip("音の出力先が無い") }
         }
         // ページの起動と重なると、次の行へ進むのが0.5秒以上遅れることがある。その間に鳴り終わらない長さにする

@@ -8,6 +8,8 @@ import XCTest
     private let environment = ProcessInfo.processInfo.environment
     /// 読んでいる文。読んでいる間だけ出る
     private var line: XCUIElement { app.buttons["line"] }
+    /// 最初の画面の見出し。声のデータがまだ無いときだけ出る
+    private var firstVoice: XCUIElement { app.staticTexts["最初に取得する声"] }
 
     override func setUp() async throws { continueAfterFailure = false }
 
@@ -21,9 +23,7 @@ import XCTest
         let download = button("声のデータを取得")
         expect(download)
         shoot("1-welcome")
-        download.tap()
-        // 取得が終わると、動画のページが出る
-        expect(app.staticTexts["最初に取得する声"], "exists == false", within: 240)
+        getVoice()
         let video = app.webViews.links["Reactの新しいコンパイラーを試す"]
         expect(video)
         shoot("2-home")
@@ -34,7 +34,7 @@ import XCTest
 
     /// 止めて、また読む。台本から、途中の文へ移る
     func test2Script() {
-        app.launch()
+        launch()
         openVideo("japanese001")
         pause()
         app.buttons["再生"].tap()
@@ -52,7 +52,7 @@ import XCTest
 
     /// まだ取得していない声は、取得してから切り替わる。次に開いたときも、その声で読む
     func test3Voice() {
-        app.launch()
+        launch()
         openVideo("japanese001")
         button("里石ユカ").tap()
         expect(app.sliders["高さ"])
@@ -65,14 +65,14 @@ import XCTest
         other.tap()
         shoot("6-download")
         expect(other, "exists == true AND isSelected == true", within: 240)
-        app.launch()
+        launch()
         expect(button("青山龍星"))
         openVideo("japanese001")
     }
 
     /// 英語から吹き替えられた動画は、元の英語の字幕を訳して読む
     func test4Dubbed() {
-        app.launch()
+        launch()
         openVideo("dubbed00001")
         choose("台本")
         expect(app.staticTexts["自動字幕（英語）をYouTubeが自動翻訳"])
@@ -80,7 +80,7 @@ import XCTest
 
     /// ほかのアプリの「共有」から開く。Safariに身代わりのページを開き、動画のURLを共有する
     func test5Share() {
-        app.launch()
+        launch()
         expect(app.webViews.links.firstMatch)
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         safari.launch()
@@ -106,7 +106,7 @@ import XCTest
     /// 動画のURLをコピーしてから開いたとき
     func test6Paste() {
         UIPasteboard.general.string = "https://youtu.be/japanese001?si=abc"
-        app.launch()
+        launch()
         let paste = app.buttons.matching(NSPredicate(format: "label IN {'ペースト', 'Paste'}")).firstMatch
         expect(paste)
         shoot("9-copied")
@@ -118,7 +118,7 @@ import XCTest
     /// 文字を大きくしているとき
     func test7LargeText() {
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
-        app.launch()
+        launch()
         expect(app.webViews.links.firstMatch)
         shoot("10-large-home")
         openVideo("japanese001")
@@ -127,7 +127,7 @@ import XCTest
 
     /// 明るさを変える。横向きでも使える
     func test8DarkAndLandscape() {
-        app.launch()
+        launch()
         choose("設定")
         let dark = app.buttons["ダーク"]
         expect(dark)
@@ -143,6 +143,18 @@ import XCTest
     }
 
     // MARK: 操作
+
+    /// 開く。前の試験で声のデータを取得できていなければ、ここで取得する
+    private func launch() {
+        app.launch()
+        if firstVoice.exists { getVoice() }
+    }
+
+    /// 最初の画面で、声のデータを取得する。終わると、動画のページが出る
+    private func getVoice() {
+        button("声のデータを取得").tap()
+        expect(firstVoice, "exists == false", within: 240)
+    }
 
     private func button(_ text: String, in place: XCUIElementQuery? = nil) -> XCUIElement {
         (place?.buttons ?? app.buttons).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch

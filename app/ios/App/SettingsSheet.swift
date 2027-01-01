@@ -95,7 +95,7 @@ struct TranslationSettings: View {
     }
 
     private func check() async {
-        let key = DeepLKey.read()
+        let key = await inBackground { DeepLKey.read() }
         isStored = key != nil
         guard let key else {
             state = .missing

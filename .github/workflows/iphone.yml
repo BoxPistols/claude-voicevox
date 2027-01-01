@@ -31,7 +31,15 @@ jobs:
       - name: 失敗したときの、画面の構成と動作の記録
         if: ${{ failure() }}
         run: |
-          grep -A200 "error: -" screenshots/xcodebuild.log | cut -c1-300 | head -1500
+          export LC_ALL=C; shopt -s nullglob
+          # 失敗した試験の、始めから終わりまで。待つ間に繰り返した行は、1度だけ出す
+          awk '/^Test Case .* started/ { steps = ""; split("", seen) }
+               { line = $0; sub(/^ *t = +[0-9.]+s/, "", line); if (!seen[line]++) steps = steps $0 "\n" }
+               /^Test Case .* failed/ { printf "%s", steps }' screenshots/xcodebuild.log |
+            grep -v IDESchemeActionSDKRecord | cut -c1-300 | head -2000
+          # アプリの画面が止まっていたら、そのときに待っていた所。アプリごと終わっていたら、その報告
+          for file in screenshots/stopped-*.txt; do echo "== $file"; grep -A150 "^Call graph" "$file" | cut -c1-200; done
+          for file in ~/Library/Logs/DiagnosticReports/KoekaePhone*.ips; do echo "== $file"; head -c 6000 "$file"; echo; done
       - name: 実機向けにも組み立てられるか
         if: ${{ !cancelled() }}
         run: >

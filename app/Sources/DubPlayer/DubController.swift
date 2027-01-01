@@ -159,6 +159,7 @@ import Foundation
             do {
                 try await checkVoice()
                 let audio = try await speak(line ?? "この声で動画を読みます。ReactやTypeScriptの話も、聞き取りやすいですか。")
+                await sampleOutput.prepare()
                 try Task.checkCancellation() // 作る間に、別の声を試したか、動画を読み始めた
                 _ = try sampleOutput.start(audio)
                 sampleProblem = nil
@@ -336,6 +337,7 @@ import Foundation
             try await wake(voice.engine, for: video)
             try await checkVoice()
             let (passages, translate) = try await prepareScript(of: video)
+            await output.prepare()
             try Task.checkCancellation()
             // 準備の間に進んだ分を戻して、最初の文から読む
             if let now = await stage.state(), now.videoID == video.id, !now.isAdvert, now.seeks == beginning.seeks,

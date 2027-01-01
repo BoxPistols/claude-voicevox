@@ -12,16 +12,25 @@ import DubKit
 
     public init() {
         #if os(iOS)
-        // 消音スイッチが入っていても鳴らす。混ぜて鳴らす設定にしないと、動画のページの再生と止め合う
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .mixWithOthers)
-        // 音を出す準備には時間がかかる。最初の文を読むときに画面の動きが止まらないよう、裏で済ませておく
-        DispatchQueue.global().async { try? AVAudioSession.sharedInstance().setActive(true) }
+        _ = AudioOutput.preparation // 最初の動画を開くまでに済むよう、すぐに始めておく
         interruptions = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .receive(on: DispatchQueue.main).sink { [weak self] in self?.interrupted($0) }
         #endif
     }
 
     #if os(iOS)
+    /// 音を出す準備。初めは何十秒もかかることがあり、その間は、音の設定を変えるだけでも待たされる。1度だけ、裏で行う
+    private static let preparation: Task<Void, Never> = Task {
+        await inBackground {
+            let session = AVAudioSession.sharedInstance()
+            // 消音スイッチが入っていても鳴らす。混ぜて鳴らす設定にしないと、動画のページの再生と止め合う
+            try? session.setCategory(.playback, mode: .spokenAudio, options: .mixWithOthers)
+            try? session.setActive(true)
+        }
+    }
+
+    public func prepare() async { await AudioOutput.preparation.value }
+
     /// 着信などが終わったとき。iPhoneに止められた声は、pauseを呼ぶ前なら、自分で続きから鳴らす
     private func interrupted(_ notification: Notification) {
         let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
@@ -79,3 +88,12 @@ import DubKit
     private static let advice = "Macの音の出力先を確認してください"
     #endif
 }
+
+#if os(iOS)
+/// 返事を待たされることのある処理を、画面の動きを止めずに行う。
+public func inBackground<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+    await withCheckedContinuation { done in
+        DispatchQueue.global(qos: .userInitiated).async { done.resume(returning: work()) }
+    }
+}
+#endif

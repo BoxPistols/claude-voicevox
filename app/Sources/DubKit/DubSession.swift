@@ -42,6 +42,8 @@ public struct VideoState: Codable, Equatable, Sendable {
 
 /// 声の再生。
 @MainActor public protocol VoiceOutput: AnyObject {
+    /// 音を出す準備が済むまで待つ。最初に鳴らす前に呼ぶ
+    func prepare() async
     /// 再生を始めて、長さ (秒) を返す。音を出せないときはProblemを投げる
     func start(_ audio: Data) throws -> Double
     func pause()
@@ -50,6 +52,10 @@ public struct VideoState: Codable, Equatable, Sendable {
     /// 再生した長さ (秒)
     var position: Double { get }
     var hasFinished: Bool { get }
+}
+
+extension VoiceOutput {
+    public func prepare() async {}
 }
 
 /// 1本の動画を、別の声で最後まで読む。

@@ -46,6 +46,20 @@ echo "== 起動 $(date +%T)"
 xcrun simctl shutdown "$PHONE" 2>/dev/null || true
 xcrun simctl erase "$PHONE"
 xcrun simctl bootstatus "$PHONE" -b >/dev/null
+
+# アプリの画面が止まると、試験の記録も止まる。そのときに、アプリがどこで待っているかを残す
+watch_for_stops() {
+  set +e
+  while sleep 10; do
+    [ $(($(date +%s) - $(stat -f %m "$OUT/xcodebuild.log"))) -ge 40 ] || continue
+    app=$(pgrep -x KoekaePhone | head -1) && sudo -n sample "$app" 1 -mayDie -file "$OUT/stopped-$(date +%H%M%S).txt"
+    sleep 50
+  done
+}
+watch_for_stops >/dev/null 2>&1 &
+WATCHER=$!
+trap 'kill $SERVER $WATCHER 2>/dev/null || true' EXIT
+
 RESULT=0
 # 止まった試験は、途中で打ち切って次へ進む
 LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 480)
