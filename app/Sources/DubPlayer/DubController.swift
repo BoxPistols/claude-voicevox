@@ -189,9 +189,12 @@ import Foundation
     public func isRunning(_ kind: EngineKind) async -> Bool { await engine(kind).isRunning() }
 
     public func loadVoices() async {
+        let kinds = maker == nil ? EngineKind.allCases : [.voicevox]
+        let addresses = kinds.map { address(of: $0) }
         var found: [Voice] = []
-        for kind in maker == nil ? EngineKind.allCases : [.voicevox] { found += (try? await engine(kind).voices()) ?? [] }
-        if !found.isEmpty, !Task.isCancelled { voices = found } // 途中でやめたときは、一部しか届いていない
+        for kind in kinds { found += (try? await engine(kind).voices()) ?? [] }
+        // 途中でやめたときは一部しか届かず、待つ間に接続先が変わったときは前の接続先の声が届く
+        if !found.isEmpty, !Task.isCancelled, kinds.map({ address(of: $0) }) == addresses { voices = found }
     }
 
     private func engine(_ kind: EngineKind) -> VoiceMaker { maker ?? VoiceEngine(kind, address: address(of: kind)) }
@@ -341,7 +344,7 @@ import Foundation
             try Task.checkCancellation()
             // 準備の間に進んだ分を戻して、最初の文から読む
             if let now = await stage.state(), now.videoID == video.id, !now.isAdvert, now.seeks == beginning.seeks,
-               (0.5...20).contains(now.time - beginning.time) { await stage.seek(to: beginning.time) }
+               now.time - beginning.time > 0.5 { await stage.seek(to: beginning.time) }
 
             let session = DubSession(videoID: video.id, passages: passages, stage: stage, output: output,
                                      translate: translate, speak: speaker())

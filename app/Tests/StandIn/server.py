@@ -84,9 +84,13 @@ class Handler(BaseHTTPRequestHandler):
         LOG.append({"path": url.path, "query": query})
         if url.path == "/version":
             return self.reply("0.0.0")
-        if url.path == "/speakers":
+        if url.path in ("/speakers", "/slow/speakers"):
+            voices = VOICES
+            if url.path == "/slow/speakers":  # 答えが遅く、声が1人だけの接続先
+                time.sleep(1)
+                voices = VOICES[:1]
             talk = [{"name": n, "speaker_uuid": n, "version": "1", "styles": [
-                {"name": s, "id": i, "type": "streaming_talk"} for s, i in styles]} for n, styles in VOICES]
+                {"name": s, "id": i, "type": "streaming_talk"} for s, i in styles]} for n, styles in voices]
             return self.reply(talk + [{"name": "歌の人", "styles": [{"name": "歌", "id": 9000, "type": "singing_teacher"}]}])
         if url.path == "/v2/usage":
             return self.key_ok() and self.reply({"character_count": 1200, "character_limit": 500000})

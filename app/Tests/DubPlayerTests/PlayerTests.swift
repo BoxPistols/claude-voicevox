@@ -199,6 +199,12 @@ import XCTest
         XCTAssertTrue(muted)
         #endif
         XCTAssertEqual(rate, 1)
+        #if os(macOS)
+        // 音量0の動画は、アプリが気付く前に切っても、0のまま返す
+        _ = try await script("(video.muted = false, video.volume = 0, koekae.setOn(true), koekae.release(), koekae.setOn(false))")
+        let quiet = try await script("video.volume") as? Double
+        XCTAssertEqual(quiet, 0)
+        #endif
     }
 
     func testStartsAVideoThatDoesNotPlayByItself() async throws {
@@ -216,6 +222,8 @@ import XCTest
         await wait(20, "音の準備を待つ") { output.isAwaited }
         XCTAssertEqual(controller.status, .loading)
         XCTAssertEqual(output.count, 0)
+        await stage.seek(to: 30) // 準備が長引いて、映像が先へ進んだ
+        await wait(20, "映像が進む") { (await stage.state()?.time ?? 0) > 30 }
         output.isReady = true
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
         XCTAssertEqual(controller.current, LineID(0, 0))
@@ -504,6 +512,17 @@ import XCTest
         await wait { controller.status == .failed(Problem("VOICEVOXが起動していません", .openEngine(.voicevox))) }
         controller.setAddress(server.address.absoluteString, of: .voicevox)
         await wait(20, "読み始める") { controller.status == .running(.speaking) }
+    }
+
+    /// 接続先を変えた後に、前の接続先の答えが届いても、声の一覧は新しいほうのままにする
+    func testLateAnswerFromTheFormerEngineIsDropped() async throws {
+        makeController()
+        controller.setAddress(server.address.appending(path: "slow").absoluteString, of: .voicevox)
+        try await wait(5, "前の接続先に聞く") { try await !server.requests("/slow/speakers").isEmpty }
+        controller.setAddress(server.address.absoluteString, of: .voicevox)
+        await wait(5, "新しい一覧が届く") { controller.voices.count > 5 }
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertGreaterThan(controller.voices.count, 5)
     }
 
     func testChangingTheVoiceWhileReading() async throws {

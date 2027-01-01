@@ -176,7 +176,8 @@
         rate: null,
         // 利用者が消していた音は、戻すときも消しておく。iPhoneと広告では、YouTubeが消音で始めることがあり、見分けられない
         muted: !duringAdvert && !isLocked(element) && (player().isMuted?.() ?? element.muted),
-        volume: element.volume > QUIET ? element.volume : 1,
+        // 前に小さくしたまま残った音は、元の大きさが分からない
+        volume: element.volume > QUIET || element.volume === 0 ? element.volume : 1,
       }
     }
     advertObserver.observe(player(), { attributes: true, attributeFilter: ['class'] })

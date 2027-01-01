@@ -327,7 +327,9 @@ esac""" % (srt, info))
         self.assertEqual(len(list(folder.iterdir())), 2, "抜けのある音声も、失敗の知らせも置かない")
         Engine.busy = 0
         self.assertEqual(self.vv("iphone", "run").returncode, 0)
-        for path in folder.glob("*.m4a"):
+        made = list(folder.glob("*.m4a"))
+        self.assertEqual(len(made), 2, "空いたら、残りもすぐに作る")
+        for path in made:
             self.assertAlmostEqual(vv_yt.duration(path), 0.3)
 
     def test_iphone_stops_when_nothing_can_be_read(self):

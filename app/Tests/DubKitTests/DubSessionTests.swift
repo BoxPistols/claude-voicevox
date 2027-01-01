@@ -13,6 +13,8 @@ import XCTest
     var afterLook: (() -> Void)?
     /// 次に位置を動かす間に起きること
     var duringSeek: (() async -> Void)?
+    /// 次に映像を止める間に起きること
+    var duringPause: (() async -> Void)?
 
     func advance(_ dt: Double) {
         if playing, cueing > 0 { cueing -= dt; return }
@@ -36,6 +38,10 @@ import XCTest
         if !playing { stuck = false }
         self.playing = playing
         if playing, time >= length { userSeeks(to: 0) } // YouTubeは、終わった動画を最初から再生する
+        guard !playing else { return }
+        let event = duringPause
+        duringPause = nil
+        await event?()
     }
     func seek(to time: Double) async {
         self.time = time
@@ -457,6 +463,19 @@ final class DubSessionTests: XCTestCase {
         XCTAssertFalse(stage.isTaken)
         XCTAssertFalse(output.playing)
         XCTAssertEqual(stage.rate, 1)
+        XCTAssertTrue(stage.playing)
+    }
+
+    func testStaysQuietWhenStoppedWhileThePictureIsStartedAgain() async {
+        make(evenScript(), speak: { Data("5 \($0)".utf8) })
+        await session.begin()
+        await play(1)
+        stage.stuck = true
+        stage.duringPause = { [unowned self] in await session.stop() }
+        await play(4)
+        XCTAssertFalse(stage.isTaken, "映像を再生し直す間に止めた")
+        XCTAssertEqual(output.spoken.count, 1)
+        XCTAssertFalse(output.playing)
         XCTAssertTrue(stage.playing)
     }
 

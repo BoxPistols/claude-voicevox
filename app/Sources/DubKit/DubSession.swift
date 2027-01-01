@@ -273,6 +273,7 @@ public final class DubSession {
             output.resume()
         }
         await restartIfStuck(video)
+        guard isRunning else { return 0 } // 映像を再生し直す間に止められた
         return await advance(video)
     }
 
