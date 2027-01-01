@@ -109,7 +109,8 @@ import XCTest
         }
         let page = try? await script("""
             JSON.stringify({ address: location.href, visibility: document.visibilityState, time: video?.currentTime, paused: video?.paused,
-                             ready: video?.readyState, error: video?.error?.message, muted: video?.muted, rate: video?.playbackRate })
+                             ready: video?.readyState, error: video?.error?.message, muted: video?.muted, volume: video?.volume,
+                             rate: video?.playbackRate, heard: window.heard })
             """)
         XCTFail("時間切れ: \(what) 状態=\(controller?.status as Any)\n\(page ?? "ページ無し")\n\(controller?.journal.text ?? "")", file: file, line: line)
     }
@@ -119,15 +120,16 @@ import XCTest
     }
     private func isMuted() async throws -> Bool { try await script("video.muted || video.volume < 0.001") as? Bool ?? false }
 
-    /// 元の声が聞こえた時間を、5ミリ秒ごとに数える。アプリが様子を見に行かない間の漏れも分かる
+    /// 元の声が聞こえた時間を、5ミリ秒ごとに数える。アプリが様子を見に行かない間の漏れも分かる。
+    /// ほかの窓に隠れたページの時計は、1秒ごとに間引かれる。間引かれないWorkerの時計で数える
     private static let listening = """
-        setInterval(() => {
+        new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 5)']))).onmessage = () => {
           const video = document.querySelector('video')
           const isSilent = !video || video.paused || video.readyState < 3 || video.muted || video.volume < 0.001
           window.heard = (window.heard ?? 0) + (isSilent || document.querySelector('.ad-showing') ? 0 : 5)
-        }, 5)
+        }
         """
-    private func startListening() async throws { _ = try await script(PlayerTests.listening) }
+    private func startListening() async throws { _ = try await script("(\(PlayerTests.listening), null)") }
     private func heardMilliseconds() async throws -> Int? { try await script("window.heard") as? Int }
 
     // MARK: ページの操作
@@ -256,7 +258,7 @@ import XCTest
         // 読めない動画は、元の音に戻す。再生し直しても、また消すことはない
         await stage.release()
         _ = try await script("(video.pause(), video.play(), null)")
-        try await wait(5, "音が聞こえる") { try await heardMilliseconds() ?? 0 > 200 }
+        try await wait(20, "音が聞こえる") { try await heardMilliseconds() ?? 0 > 200 }
         muted = try await isMuted()
         XCTAssertEqual(muted, false)
     }
