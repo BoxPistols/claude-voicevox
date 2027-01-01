@@ -10,7 +10,8 @@ if pgrep -x Koekae >/dev/null; then echo "Error: 先に声替えを終了して�
 python3 Tests/StandIn/server.py 8765 >"$OUT/server.log" 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
-until curl -sf http://127.0.0.1:8765/version >/dev/null; do sleep 0.2; done
+curl -sf -m 5 --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8765/version >/dev/null ||
+  { echo "Error: 身代わりのサーバーが動きません" >&2; cat "$OUT/server.log" >&2; exit 1; }
 
 # 名前 開くページ 待つ秒数 [起動時の設定...]
 shoot() {

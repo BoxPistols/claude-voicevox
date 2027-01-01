@@ -20,6 +20,13 @@ final class ReadingsTests: XCTestCase {
         XCTAssertEqual(readings.apply(to: "ragと里石と$1"), "アールエージーとさといしと円")
     }
 
+    func testOwnReadingsWinOverStandardWordsAndSuffixes() {
+        XCTAssertEqual(Readings(custom: ["NPM": "えぬぴーえむ"]).apply(to: "npmとpnpm"), "えぬぴーえむとピーエヌピーエム")
+        XCTAssertEqual(Readings(custom: ["Next.js": "ネクスト"]).apply(to: "next.jsとNode.js"), "ネクストとNodeジェイエス")
+        XCTAssertEqual(Readings(custom: ["package.json": "パッケージ"]).apply(to: "package.jsonとa.json"), "パッケージとaドットジェイソン")
+        XCTAssertEqual(Readings(custom: [".env": "環境変数のファイル", "ms": "エムエス"]).apply(to: ".envとms"), "環境変数のファイルとエムエス")
+    }
+
     func testVoiceNamesAndPitch() {
         XCTAssertEqual(Voice.standard.credit, "VOICEVOX:里石ユカ（つぼみ）", "規約で決められた表記")
         XCTAssertEqual(Voice(engine: .voicevox, styleID: 3, speaker: "ずんだもん", style: "ノーマル").credit, "VOICEVOX:ずんだもん")

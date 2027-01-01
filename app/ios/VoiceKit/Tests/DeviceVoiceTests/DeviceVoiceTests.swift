@@ -92,7 +92,10 @@ final class DeviceVoiceTests: XCTestCase {
 
     func testStopsWaitingWhenNoLongerNeeded() async throws {
         let maker = DeviceVoice(folder: try await voices())
-        let task = Task { try await maker.speak("もう要らない文", voice: .standard, speed: 1, tuning: Tuning()) }
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() } // 順番が来る前に、要らなくなった
+            return try await maker.speak("もう要らない文", voice: .standard, speed: 1, tuning: Tuning())
+        }
         task.cancel()
         do {
             _ = try await task.value

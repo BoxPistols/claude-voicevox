@@ -48,6 +48,17 @@ class ScriptTest(unittest.TestCase):
     def test_removes_noise_and_known_speaker_only(self):
         self.assertEqual(vv_yt.clean("[音楽] ずんだもん：こんにちは &amp; <i>どうも</i>"), "こんにちは & どうも")
         self.assertEqual(vv_yt.clean("結論：速い"), "結論：速い")
+        self.assertEqual(vv_yt.clean(">> では始めます (Music)\n>>> どうぞ [ため息]"), "では始めます どうぞ")
+
+    def test_keeps_brackets_and_arrows_in_code(self):
+        for code in ("items[0] を x >> 1 でずらす", "[1, 2] を返す", "map[key] と a >>> 2"):
+            self.assertEqual(vv_yt.clean(code), code)
+
+    def test_words_stay_apart_in_languages_that_use_spaces(self):
+        self.assertEqual(vv_yt.join(["Откройте", "настройки."]), "Откройте настройки.")
+        self.assertEqual(vv_yt.join(["Is it?", "Yes."]), "Is it? Yes.")
+        self.assertEqual(vv_yt.join(["설정을", "엽니다"]), "설정을 엽니다")
+        self.assertEqual(vv_yt.join(["設定を", "開く", "React", "の話"]), "設定を開くReactの話")
 
     def test_rolling_vtt_is_not_repeated(self):
         vtt = ("WEBVTT\n\n00:00:00.000 --> 00:00:02.000 align:start\n今日は\n\n"
@@ -87,7 +98,7 @@ class ScriptTest(unittest.TestCase):
 
 
 class Engine(BaseHTTPRequestHandler):
-    speeds, count, translations, reject_style = [], 0, [], False
+    speeds, count, translations, reject_style, busy = [], 0, [], False, 0
 
     def reply(self, body, code=200):
         self.send_response(code)
@@ -113,6 +124,9 @@ class Engine(BaseHTTPRequestHandler):
         if url.path == "/audio_query":
             text = parse_qs(url.query)["text"][0]
             return self.reply(b"{}", 422) if "失敗" in text else self.reply(b'{"speedScale": 1}')
+        if Engine.busy:
+            Engine.busy -= 1
+            return self.reply(b"{}", 503)
         Engine.count += 1
         Engine.speeds.append(json.loads(body)["speedScale"])
         out = io.BytesIO()
@@ -129,7 +143,7 @@ class CommandTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        Engine.speeds, Engine.count, Engine.translations, Engine.reject_style = [], 0, [], False
+        Engine.speeds, Engine.count, Engine.translations, Engine.reject_style, Engine.busy = [], 0, [], False, 0
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.addCleanup(self.server.server_close)
@@ -138,8 +152,11 @@ class CommandTest(unittest.TestCase):
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         self.tool("player", 'echo "$1" >> "$PLAYED"\nexec sleep "${PLAY_SECONDS:-0}"')
-        self.env = {**os.environ, "PATH": "%s:%s" % (self.bin, os.environ["PATH"]), "VV_PLAYER": "player",
-                    "VV_HOST": "http://127.0.0.1:%d" % self.server.server_port, "VV_SPEED": "1.5",
+        self.tool("security", "exit 44")  # 本物のキーチェーンを見ない
+        mine = {k: v for k, v in os.environ.items() if not k.startswith(("VV_", "DEEPL_"))}
+        host = "http://127.0.0.1:%d" % self.server.server_port
+        self.env = {**mine, "PATH": "%s:%s" % (self.bin, os.environ["PATH"]), "VV_PLAYER": "player",
+                    "VV_HOST": host, "VV_DEEPL_HOST": host, "VV_SPEED": "1.5",
                     "VV_CONFIG": str(self.dir / "config.json"), "VV_STATE": str(self.dir / "state"),
                     "VV_CACHE": str(self.dir / "cache"), "PLAYED": str(self.dir / "played")}
         self.text = self.dir / "a.txt"
@@ -245,13 +262,16 @@ esac''')
         self.vv("config", "ytSpeaker", 30)
         self.assertEqual(ask(), "30")
 
-    def iphone(self, info='{"title":"題/名","subtitles":{"ja":[]}}'):
+    def iphone(self, info='{"title":"題/名","subtitles":{"ja":[]}}', lines=("字幕です",)):
+        srt = self.dir / "a.srt"
+        srt.write_text("\n".join("%d\n00:00:0%d,000 --> 00:00:0%d,000\n%s\n" % (i, i, i + 1, line)
+                                 for i, line in enumerate(lines)), encoding="utf-8")
         self.tool("yt-dlp", r"""case "$*" in
   *--load-info-json*)
     while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done
-    printf '1\n00:00:00,000 --> 00:00:01,000\n字幕です\n' > "${out/\%%(ext)s/ja.srt}" ;;
+    cp "%s" "${out/\%%(ext)s/ja.srt}" ;;
   *) echo '%s' ;;
-esac""" % info)
+esac""" % (srt, info))
         self.tool("afconvert", 'cp "${@: -2:1}" "${@: -1}"')
         self.tool("launchctl", 'echo "$*" >> "$PLAYED.launchctl"')
         self.tool("open", "exit 1")  # 本物のVOICEVOXを起動しない
@@ -270,13 +290,18 @@ esac""" % info)
         url = "https://youtu.be/abcdefghijk?si=1"
         done = self.send(folder, url)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual([p.name[11:] for p in folder.glob("*.m4a")], ["題 名.m4a"])
+        self.assertEqual([p.name[11:] for p in folder.glob("*.m4a")], ["題 名 [abcdefghijk].m4a"])
         self.assertEqual((folder / "inbox.txt").read_text(), url + "\n")
         self.vv("iphone", "run")
         self.assertEqual(Engine.count, 1)
         self.send(folder, url)  # もう一度送れば作り直す
         self.assertEqual(Engine.count, 2)
-        self.assertIn("題 名.m4a", self.vv("iphone", "status").stdout)
+        self.assertIn("題 名 [abcdefghijk].m4a", self.vv("iphone", "status").stdout)
+
+    def test_iphone_keeps_videos_with_the_same_title_apart(self):
+        folder = self.iphone()
+        self.send(folder, "https://youtu.be/abcdefghijk https://youtu.be/lmnopqrstuv")
+        self.assertEqual(len(list(folder.glob("*.m4a"))), 2)
 
     def test_iphone_reports_unsupported_video(self):
         folder = self.iphone('{"title":"x","subtitles":{"en":[]}}')
@@ -293,6 +318,24 @@ esac""" % info)
         self.assertEqual(self.vv("iphone", "run").returncode, 0)
         self.assertEqual(len(list(folder.glob("*.m4a"))), 1)
 
+    def test_iphone_leaves_no_gaps_while_voicevox_is_busy(self):
+        folder = self.iphone(lines=("一つ目です", "二つ目です", "三つ目です"))
+        Engine.busy = 1  # すぐに空けば、その回のうちに作れる
+        self.assertEqual(self.send(folder, "https://youtu.be/abcdefghijk").returncode, 0)
+        Engine.busy = 99
+        self.assertIn("混み合っています", self.send(folder, "https://youtu.be/lmnopqrstuv").stderr)
+        self.assertEqual(len(list(folder.iterdir())), 2, "抜けのある音声も、失敗の知らせも置かない")
+        Engine.busy = 0
+        self.assertEqual(self.vv("iphone", "run").returncode, 0)
+        for path in folder.glob("*.m4a"):
+            self.assertAlmostEqual(vv_yt.duration(path), 0.3)
+
+    def test_iphone_stops_when_nothing_can_be_read(self):
+        folder = self.iphone(lines=("一つ目です", "失敗です", "失敗です", "失敗です", "五つ目です"))
+        done = self.send(folder, "https://youtu.be/abcdefghijk")
+        self.assertIn("3文続けて合成できませんでした (HTTP 422)", done.stderr)
+        self.assertEqual(list(folder.glob("*.m4a")), [], "途中までの音声を、できあがりとして置かない")
+
     def test_iphone_agent_is_registered_and_removed(self):
         self.iphone()
         path = self.dir / "agents/com.claude-voicevox.vv-yt.plist"
@@ -307,7 +350,7 @@ esac""" % info)
     def test_translates_foreign_captions_once(self):
         self.text.write_text("So, um, let's talk about React.\nIt is fast.\n", encoding="utf-8")
         self.assertIn("APIキー", self.vv("yt", self.text, "--script").stderr)
-        self.env.update(DEEPL_AUTH_KEY="wrong", VV_DEEPL_HOST=self.env["VV_HOST"])
+        self.env["DEEPL_AUTH_KEY"] = "wrong"
         self.assertIn("正しくありません", self.vv("yt", self.text, "--script").stderr)
         self.env["DEEPL_AUTH_KEY"] = "secret:fx"
         for _ in range(2):
@@ -319,7 +362,7 @@ esac""" % info)
     def test_translates_without_style_when_refused(self):
         Engine.reject_style = True
         self.text.write_text("Hello there.\n", encoding="utf-8")
-        self.env.update(DEEPL_AUTH_KEY="secret:fx", VV_DEEPL_HOST=self.env["VV_HOST"])
+        self.env["DEEPL_AUTH_KEY"] = "secret:fx"
         self.assertIn("これは訳文です。", self.vv("yt", self.text, "--script").stdout)
 
     def test_errors_are_explained(self):

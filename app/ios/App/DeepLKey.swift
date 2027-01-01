@@ -4,7 +4,9 @@ import Security
 
 /// DeepLのAPIキー。このiPhoneのキーチェーンに置き、ほかの端末へは移さない。
 enum DeepLKey {
-    private static let place: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "vv-deepl"]
+    /// キーチェーンでの名前。試験では、登録してあるキーに触れないように変える
+    static var service = "vv-deepl"
+    private static var place: [CFString: Any] { [kSecClass: kSecClassGenericPassword, kSecAttrService: service] }
 
     static func read() -> String? {
         var found: CFTypeRef?

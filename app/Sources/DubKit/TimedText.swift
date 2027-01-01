@@ -31,21 +31,24 @@ struct TimedText {
         ends += other.ends
     }
 
-    /// 日本語はそのまま、英単語どうしは空白を入れてつなぐ。
+    /// 日本語や中国語はそのまま、単語を空白で区切る言語では空白を入れてつなぐ。
     mutating func join(_ other: TimedText) {
-        if let last = units.last, let first = other.units.first, TimedText.isLatin(last, trailing: true),
-           TimedText.isLatin(first, trailing: false) {
+        if let last = units.last, let first = other.units.first, TimedText.isSpaced(last, trailing: true),
+           TimedText.isSpaced(first, trailing: false) {
             append(TimedText(" ", end, end))
         }
         append(other)
     }
 
-    private static func isLatin(_ unit: UInt16, trailing: Bool) -> Bool {
+    /// 単語を空白で区切って書く文字か。
+    private static func isSpaced(_ unit: UInt16, trailing: Bool) -> Bool {
         switch unit {
         case 48...57, 65...90, 97...122: return true
         case 44, 46, 33, 63, 39, 34, 41: return trailing // , . ! ? ' " )
         case 40: return !trailing
-        default: return unit >= 0xC0 && unit < 0x250 // é など
+        case 0x0E00..<0x10A0, 0x1780..<0x1800: return false // タイ語、ラオス語、チベット語、ビルマ語、クメール語
+        case 0xAC00..<0xD7A4: return true // ハングル
+        default: return unit >= 0xC0 && unit < 0x2000 // é、キリル文字、アラビア文字など
         }
     }
 

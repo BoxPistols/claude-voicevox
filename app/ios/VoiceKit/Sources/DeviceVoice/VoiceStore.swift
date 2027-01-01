@@ -41,9 +41,8 @@ import UIKit
     private func fetch(_ pack: VoicePack) async -> Bool {
         problem = nil
         #if os(iOS)
-        // ほかのアプリに移っても、しばらくは続ける
-        let extraTime = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(extraTime) }
+        let extraTime = ExtraTime()
+        defer { extraTime.end() }
         #endif
         defer {
             downloads[pack.id] = nil
@@ -75,6 +74,21 @@ import UIKit
         }
     }
 }
+
+#if os(iOS)
+/// ほかのアプリに移っても、しばらくは続けるための時間。使い切ったときに返さないと、アプリごと止められる
+@MainActor private final class ExtraTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() { id = UIApplication.shared.beginBackgroundTask { [weak self] in self?.end() } }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+#endif
 
 private extension VoicePack {
     /// 最後まで届いているかを確かめてから、置き場所へ移す。

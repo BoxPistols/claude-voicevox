@@ -72,6 +72,8 @@ public final class DubSession {
     public private(set) var phase: Phase = .synthesizing { didSet { if phase != oldValue { onChange() } } }
     public private(set) var passages: [Passage] { didSet { onChange() } }
     public private(set) var current: LineID? { didSet { if current != oldValue { onChange() } } }
+    /// 続けられなくなったときに、再生中だったか
+    public private(set) var wasPlaying = false
     public var onChange: () -> Void = {}
     /// うまく動かないときに、原因を調べるための記録
     public var onNote: (String) -> Void = { _ in }
@@ -137,7 +139,10 @@ public final class DubSession {
     // MARK: 操作
 
     /// 止めるか、動画が変わるか、続けられなくなるまで動く。
-    public func run() async {
+    /// - Parameter isHeld: アプリの都合で映像を止めてあるか。止めてあれば、声ができたところで動かす
+    public func run(isHeld: Bool = false) async {
+        guard !Task.isCancelled else { return }
+        isHolding = isHeld
         await begin()
         while isRunning, !Task.isCancelled {
             let wait = await tick()
@@ -153,12 +158,17 @@ public final class DubSession {
 
     /// 元の音声に戻す。
     public func stop() async {
+        halt()
+        await letGo()
+        await stage.release()
+    }
+
+    /// 声を止めて、もう鳴らさない。映像には触らない。
+    public func halt() {
         isRunning = false
         generation += 1
         output.stop()
         speaking = nil
-        await letGo()
-        await stage.release()
     }
 
     /// 声や話し方を変える。読んでいる文は、新しい声で読み直す。
@@ -213,8 +223,7 @@ public final class DubSession {
     func tick() async -> Double {
         guard let video = await stage.state(), isRunning else { return 0.2 }
         guard video.videoID == videoID else { // 別の動画へ移った
-            isRunning = false
-            output.stop()
+            halt()
             return 0
         }
         hasEnded = video.hasEnded
@@ -314,8 +323,12 @@ public final class DubSession {
         // 話していない場面が残っていれば、そこまで映像だけを進める
         let gap = line.start - video.time
         if gap > 0.15, line.start - spokenUntil > 0.15, !video.hasEnded { return await runSilently(gap) }
-        if abs(gap) > 2 { await seek(to: line.start) }
-        guard isRunning else { return 0 }
+        if abs(gap) > 2 {
+            let generation = self.generation
+            await seek(to: line.start)
+            // 映像が動くのを待つ間に、止められたか、別の文や声を選ばれた
+            guard isRunning, generation == self.generation, cursor == id else { return 0 }
+        }
         let length: Double
         do {
             length = try output.start(data)
@@ -509,9 +522,8 @@ public final class DubSession {
 
     private func fail(_ error: Error) async {
         guard isRunning else { return }
-        isRunning = false
-        output.stop()
-        speaking = nil
+        wasPlaying = phase != .paused && phase != .finished
+        halt()
         isHolding = false
         // 急に元の声が鳴らないよう、止めてから音を戻す
         await stage.setPlaying(false)

@@ -62,6 +62,8 @@ struct TranslationSettings: View {
 
     @State private var key = ""
     @State private var state = KeyState.checking
+    /// 保存してあるか。使えなくなったキーも、ここから消せるようにする
+    @State private var isStored = false
 
     var body: some View {
         Form {
@@ -69,13 +71,14 @@ struct TranslationSettings: View {
                 switch state {
                 case .checking: ProgressView()
                 case .missing: Text("未登録です。YouTubeの自動翻訳を読みます")
-                case .registered(let usage):
-                    Label(usage, systemImage: "checkmark.circle")
+                case .registered(let usage): Label(usage, systemImage: "checkmark.circle")
+                case .failed(let message): Label(message, systemImage: "exclamationmark.triangle")
+                }
+                if isStored, state != .checking {
                     Button("登録を消す", role: .destructive) {
                         DeepLKey.delete()
                         Task { await check() }
                     }
-                case .failed(let message): Label(message, systemImage: "exclamationmark.triangle")
                 }
             }
             Section {
@@ -92,7 +95,9 @@ struct TranslationSettings: View {
     }
 
     private func check() async {
-        guard let key = DeepLKey.read() else {
+        let key = DeepLKey.read()
+        isStored = key != nil
+        guard let key else {
             state = .missing
             return
         }

@@ -47,6 +47,7 @@ import XCTest
     private var window: NSWindow!
     #endif
     private var output: SilentOutput!
+    private var sample: SilentOutput!
     private var controller: DubController!
     private var folder: URL!
     private var deepLKey: String?
@@ -70,6 +71,7 @@ import XCTest
         #endif
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         output = SilentOutput()
+        sample = SilentOutput()
     }
 
     override func tearDown() async throws {
@@ -80,7 +82,7 @@ import XCTest
         window.close()
         #endif
         // 残しておくと、後の試験の間もページが動画を流し続ける
-        (controller, output, stage, window) = (nil, nil, nil, nil)
+        (controller, output, sample, stage, window) = (nil, nil, nil, nil, nil)
         server.stop()
         defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: folder)
@@ -91,7 +93,7 @@ import XCTest
         defaults.set((engine ?? server.address).absoluteString, forKey: "voicevoxAddress")
         defaults.set("http://127.0.0.1:9", forKey: "aivisAddress")
         defaults.set(server.address.absoluteString, forKey: "deepLAddress")
-        controller = DubController(stage: stage, output: output, sampleOutput: SilentOutput(), defaults: defaults, cacheFolder: folder)
+        controller = DubController(stage: stage, output: output, sampleOutput: sample, defaults: defaults, cacheFolder: folder)
         controller.deepLKey = { [unowned self] in self.deepLKey }
         controller.start()
     }
@@ -117,15 +119,15 @@ import XCTest
     }
     private func isMuted() async throws -> Bool { try await script("video.muted || video.volume < 0.001") as? Bool ?? false }
 
-    /// 元の声が聞こえた時間を、5ミリ秒ごとに数え始める。アプリが様子を見に行かない間の漏れも分かる
-    private func startListening() async throws {
-        _ = try await script("""
-            setInterval(() => {
-              const isSilent = video.paused || video.readyState < 3 || video.muted || video.volume < 0.001
-              window.heard = (window.heard ?? 0) + (isSilent || document.querySelector('.ad-showing') ? 0 : 5)
-            }, 5)
-            """)
-    }
+    /// 元の声が聞こえた時間を、5ミリ秒ごとに数える。アプリが様子を見に行かない間の漏れも分かる
+    private static let listening = """
+        setInterval(() => {
+          const video = document.querySelector('video')
+          const isSilent = !video || video.paused || video.readyState < 3 || video.muted || video.volume < 0.001
+          window.heard = (window.heard ?? 0) + (isSilent || document.querySelector('.ad-showing') ? 0 : 5)
+        }, 5)
+        """
+    private func startListening() async throws { _ = try await script(PlayerTests.listening) }
     private func heardMilliseconds() async throws -> Int? { try await script("window.heard") as? Int }
 
     // MARK: ページの操作
@@ -179,6 +181,12 @@ import XCTest
         XCTAssertEqual(volume, 1, "iPhoneでは、ページから大きさを変えられない")
         #else
         XCTAssertEqual(volume, 0.6)
+        // 利用者が消していた音は、返した後も消しておく
+        _ = try await script("video.muted = true")
+        await stage.takeOver()
+        await stage.release()
+        muted = try await script("video.muted") as? Bool ?? false
+        XCTAssertTrue(muted)
         #endif
         XCTAssertEqual(rate, 1)
     }
@@ -228,6 +236,29 @@ import XCTest
         }
         let heard = try await heardMilliseconds()
         XCTAssertEqual(heard, 0)
+    }
+
+    /// ページを読み込んだときは、アプリが動画に気付くまでに間がある
+    func testOriginalVoiceDoesNotLeakBeforeTheAppNotices() async throws {
+        stage.isOn = true
+        stage.webView.configuration.userContentController.addUserScript(
+            WKUserScript(source: PlayerTests.listening, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        for (id, title) in [("japanese001", "Reactの新しいコンパイラーを試す"), ("advert00001", "広告から始まる動画")] {
+            open(id)
+            await wait(20, "\(title)が進む") { // ページが替わる途中は、答えが返らないことがある
+                (try? await script("document.title === '\(title)' && !document.querySelector('.ad-showing') && video.currentTime > 0.5")) as? Bool == true
+            }
+            let heard = try await heardMilliseconds()
+            XCTAssertEqual(heard, 0, title)
+        }
+        var muted = try await script("window.advertWasMuted") as? Bool
+        XCTAssertEqual(muted, false, "広告の音は消さない")
+        // 読めない動画は、元の音に戻す。再生し直しても、また消すことはない
+        await stage.release()
+        _ = try await script("(video.pause(), video.play(), null)")
+        try await wait(5, "音が聞こえる") { try await heardMilliseconds() ?? 0 > 200 }
+        muted = try await isMuted()
+        XCTAssertEqual(muted, false)
     }
 
     #if os(macOS)
@@ -305,6 +336,18 @@ import XCTest
         XCTAssertEqual(controller.script.first?.lines?.first?.text, "今日は、Reactの新しいコンパイラーを紹介します。")
     }
 
+    func testTryingAgainMovesThePicture() async throws {
+        deepLKey = "wrong:fx"
+        makeController()
+        open("dubbed00001")
+        await wait(20, "訳せないと知らせる") { if case .failed = controller.status { return true } else { return false } }
+        let state = await stage.state()
+        XCTAssertEqual(state?.isPaused, true, "急に元の声を鳴らさない")
+        deepLKey = "secret:fx"
+        controller.retry()
+        await wait(20, "止めた映像も動かして読む") { controller.status == .running(.speaking) }
+    }
+
     func testLeavesVideosWithoutCaptionsAlone() async throws {
         makeController()
         open("nocaptions1")
@@ -320,6 +363,19 @@ import XCTest
         controller.setAddress(server.address.absoluteString, of: .voicevox)
         controller.playSample()
         await wait { controller.sampleProblem == nil }
+    }
+
+    func testOnlyOneVoiceIsHeard() async throws {
+        makeController(speed: 0.8)
+        await wait { !controller.voices.isEmpty }
+        controller.playSample()
+        controller.playSample()
+        await wait { sample.count > 0 }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(sample.count, 1, "続けて試すと、後のものだけを鳴らす")
+        open("japanese001")
+        await wait(20, "読み始める") { controller.status == .running(.speaking) }
+        XCTAssertTrue(sample.hasFinished, "動画を読む声に重ねない")
     }
 
     func testSampleProblemGoesAwayWhenAVideoIsRead() async throws {
@@ -452,7 +508,7 @@ import XCTest
         let engine = VoiceEngine(.voicevox, address: server.address), output = AudioOutput()
         func start(_ text: String) async throws -> Double {
             let audio = try await engine.speak(text, voice: .standard, speed: 1, tuning: Tuning())
-            do { return try output.start(audio) } catch { throw XCTSkip("音の出力先が無い") }
+            do { return try output.start(audio) } catch is Problem { throw XCTSkip("音の出力先が無い") }
         }
         // ページの起動と重なると、次の行へ進むのが0.5秒以上遅れることがある。その間に鳴り終わらない長さにする
         let long = try await start(String(repeating: "音の確認", count: 20))

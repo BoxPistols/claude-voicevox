@@ -1,10 +1,14 @@
 import AVFoundation
+import Combine
 import DubKit
 
 /// 作った声を鳴らす。
 @MainActor public final class AudioOutput: VoiceOutput {
     private var player: AVAudioPlayer?
     private var isPaused = false
+    #if os(iOS)
+    private var interruptions: AnyCancellable?
+    #endif
 
     public init() {
         #if os(iOS)
@@ -12,8 +16,20 @@ import DubKit
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: .mixWithOthers)
         // 音を出す準備には時間がかかる。最初の文を読むときに画面の動きが止まらないよう、裏で済ませておく
         DispatchQueue.global().async { try? AVAudioSession.sharedInstance().setActive(true) }
+        interruptions = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] in self?.interrupted($0) }
         #endif
     }
+
+    #if os(iOS)
+    /// 着信などが終わったとき。iPhoneに止められた声は、pauseを呼ぶ前なら、自分で続きから鳴らす
+    private func interrupted(_ notification: Notification) {
+        let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+        guard AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume),
+              !isPaused, !hasFinished, let player, !player.isPlaying else { return }
+        player.play()
+    }
+    #endif
 
     public func start(_ audio: Data) throws -> Double {
         let player = try AVAudioPlayer(data: audio)

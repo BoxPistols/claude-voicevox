@@ -51,7 +51,7 @@ struct VoicePanel: View {
             Divider()
             if controller.voices.isEmpty { empty } else { list }
         }
-        .task { if controller.voices.isEmpty { await controller.loadVoices() } }
+        .task { await controller.loadVoices() } // 後から開いたアプリの声も並べる
     }
 
     private var list: some View {
@@ -96,7 +96,7 @@ struct VoicePanel: View {
     private func open(_ kind: EngineKind) {
         _ = kind.openInBackground()
         Task {
-            for _ in 0..<60 where controller.voices.isEmpty {
+            for _ in 0..<60 where !controller.voices.contains(where: { $0.engine == kind }) {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 await controller.loadVoices()
             }

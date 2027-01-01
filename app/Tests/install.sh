@@ -8,7 +8,8 @@ fail() { echo "Error: $1" >&2; exit 1; }
 python3 Tests/StandIn/server.py 8765 >/dev/null 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
-until curl -sf http://127.0.0.1:8765/version >/dev/null; do sleep 0.2; done
+curl -sf -m 5 --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8765/version >/dev/null ||
+  fail "身代わりのサーバーが動きません。8765番を、ほかのプログラムが使っていないか確かめてください"
 # YouTubeを開かないよう、最初のページを身代わりに変えておく
 defaults write io.github.boxpistols.koekae homePage http://127.0.0.1:8765/
 

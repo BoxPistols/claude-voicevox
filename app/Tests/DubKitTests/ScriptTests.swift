@@ -38,6 +38,25 @@ final class ScriptTests: XCTestCase {
         XCTAssertEqual(clean(Cue("結論：速い https://example.com/a?b=c です", 0, 1)).text, "結論：速い リンク です")
         XCTAssertEqual(clean(Cue(">> Hello\nworld [Music]", 0, 1)).text, "Hello world")
         XCTAssertEqual(texts([Cue("[音楽]", 0, 1), Cue("。", 1, 2)]), [])
+        XCTAssertEqual(clean(Cue("Right. >> I think so\n>> 3 things[Music] (applause)", 0, 1)).text, "Right. I think so 3 things")
+    }
+
+    func testKeepsBracketsAndArrowsInCode() {
+        for code in ["items[0]を見る", "配列の[1, 2]です", "foo[key]とa[i][j]", "x >> 1 と x >>> 2"] {
+            XCTAssertEqual(clean(Cue(code, 0, 1)).text, code)
+        }
+    }
+
+    func testWordsStayApartInLanguagesThatUseSpaces() {
+        func source(_ texts: String...) -> String? {
+            foreignScript(from: texts.enumerated().map { Cue($1, Double($0), Double($0) + 1) }).first?.source
+        }
+        XCTAssertEqual(source("Hello", "world"), "Hello world")
+        XCTAssertEqual(source("오늘은 새로운", "기능을 봅니다"), "오늘은 새로운 기능을 봅니다")
+        XCTAssertEqual(source("Сегодня", "посмотрим"), "Сегодня посмотрим")
+        XCTAssertEqual(source("Hôm nay chúng", "ta xem"), "Hôm nay chúng ta xem")
+        XCTAssertEqual(source("这是新", "功能"), "这是新功能")
+        XCTAssertEqual(source("วันนี้", "เรามาดู"), "วันนี้เรามาดู")
     }
 
     func testAutomaticCaptionsUseWordTimes() throws {
@@ -58,6 +77,11 @@ final class ScriptTests: XCTestCase {
         XCTAssertEqual(lines.map(\.text), ["今日はReactの話です", "まず用意します"])
         XCTAssertEqual(lines.map(\.start), [1, 3.5])
         XCTAssertThrowsError(try parseCaptions(json3: Data()))
+    }
+
+    func testSegmentsWithoutTimesAreReadAsOne() throws {
+        let json = #"{"events":[{"tStartMs":1000,"dDurationMs":3000,"segs":[{"utf8":"最初の行と\n"},{"utf8":"次の行です"}]}]}"#
+        XCTAssertEqual(try parseCaptions(json3: Data(json.utf8)), [Cue("最初の行と\n次の行です", 1, 4)])
     }
 
     func testCaptionLeftOnScreenIsNotTakenAsSpeech() throws {

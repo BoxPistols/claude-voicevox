@@ -31,6 +31,14 @@ public struct Video: Equatable, Decodable, Sendable {
     @Published public private(set) var progress: Double?
     /// YouTube以外のページを、ふだんのブラウザで開く
     public var openOutside: (URL) -> Void = { _ in }
+    /// 「この声で聴く」が入っているか。入っていれば、開いた動画の元の音を、鳴り始める前に消す
+    public var isOn = false {
+        didSet {
+            guard isOn != oldValue else { return }
+            prepareNextPage()
+            Task { await tell("setOn(value)", ["value": isOn]) }
+        }
+    }
 
     private let home: URL
     private var watching: Set<AnyCancellable> = []
@@ -41,9 +49,6 @@ public struct Video: Equatable, Decodable, Sendable {
         configuration.mediaTypesRequiringUserActionForPlayback = []
         // ほかの窓に隠れている間も、ページの処理を遅らされないようにする
         configuration.preferences.inactiveSchedulingPolicy = .none
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: String(decoding: PackageResources.page_js, as: UTF8.self),
-            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         // 表示の仕組みはSafariと同じ。版の番号が無いと、古いブラウザとみなされて画面が崩れる
         #if os(macOS)
         let safari = Bundle(path: "/Applications/Safari.app")?.infoDictionary?["CFBundleShortVersionString"] as? String
@@ -63,6 +68,7 @@ public struct Video: Equatable, Decodable, Sendable {
         webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        prepareNextPage()
         webView.publisher(for: \.canGoBack).sink { [weak self] in self?.canGoBack = $0 }.store(in: &watching)
         webView.publisher(for: \.canGoForward).sink { [weak self] in self?.canGoForward = $0 }.store(in: &watching)
         webView.publisher(for: \.url).sink { [weak self] in self?.address = $0 }.store(in: &watching)
@@ -89,6 +95,15 @@ public struct Video: Equatable, Decodable, Sendable {
     }
 
     // MARK: 再生プレーヤー (page.js)
+
+    /// 次に読み込むページに、始めから入れておくもの。
+    private func prepareNextPage() {
+        let content = webView.configuration.userContentController
+        content.removeAllUserScripts()
+        for source in [String(decoding: PackageResources.page_js, as: UTF8.self), "koekae.setOn(\(isOn))"] {
+            content.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        }
+    }
 
     /// 開いている動画。動画のページでないか、まだ読み込めていなければnil
     public func video() async -> Video? {

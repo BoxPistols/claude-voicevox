@@ -30,6 +30,8 @@ private struct TranslationSettings: View {
 
     @Local private var key = ""
     @Local private var state = KeyState.checking
+    /// 保存してあるか。使えなくなったキーも、ここから消せるようにする
+    @Local private var isStored = false
 
     var body: some View {
         Form {
@@ -46,7 +48,7 @@ private struct TranslationSettings: View {
                 HStack {
                     Link("キーを取得する", destination: URL(string: "https://www.deepl.com/your-account/keys")!)
                     Spacer()
-                    if case .registered = state { Button("登録を消す", role: .destructive, action: delete) }
+                    if isStored, state != .checking { Button("登録を消す", role: .destructive, action: delete) }
                     Button("確かめて登録", action: register).disabled(key.isEmpty || state == .checking)
                 }
             } footer: {
@@ -62,7 +64,9 @@ private struct TranslationSettings: View {
     }
 
     private func check() async {
-        guard let key = await DeepLKey.read() else {
+        let key = await DeepLKey.read()
+        isStored = key != nil
+        guard let key else {
             state = .missing
             return
         }

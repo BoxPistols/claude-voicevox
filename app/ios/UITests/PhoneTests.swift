@@ -36,14 +36,14 @@ import XCTest
     func test2Script() {
         app.launch()
         openVideo("japanese001")
-        app.buttons["一時停止"].tap()
-        expect(app.staticTexts["一時停止しています"])
+        pause()
         app.buttons["再生"].tap()
         expect(line)
+        pause() // 止めておけば、押した文へ移ったのか、読み進めて着いたのかが分かる
         choose("台本")
         let row = button("まず、npmで", in: app.collectionViews)
         expect(row)
-        row.tap()
+        row.tap() // 止まっていても、押した文から読み始める
         expect(reading(from: 3, in: app.collectionViews, "isSelected == true"))
         shoot("4-script")
         closeSheet()
@@ -99,6 +99,8 @@ import XCTest
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 120), "声替えが開かない\n\(safari.debugDescription)")
         expect(line)
         shoot("8-shared")
+        choose("台本")
+        expect(app.staticTexts["自動字幕（英語）をYouTubeが自動翻訳"]) // 共有した動画が開いている
     }
 
     /// 動画のURLをコピーしてから開いたとき
@@ -144,6 +146,11 @@ import XCTest
 
     private func button(_ text: String, in place: XCUIElementQuery? = nil) -> XCUIElement {
         (place?.buttons ?? app.buttons).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    private func pause() {
+        app.buttons["一時停止"].tap()
+        expect(app.staticTexts["一時停止しています"])
     }
 
     /// メニューから選ぶ

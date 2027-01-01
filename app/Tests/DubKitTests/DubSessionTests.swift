@@ -11,6 +11,8 @@ import XCTest
     private var cueing = 0.0
     /// 次に様子を見られた直後に起きること
     var afterLook: (() -> Void)?
+    /// 次に位置を動かす間に起きること
+    var duringSeek: (() async -> Void)?
 
     func advance(_ dt: Double) {
         if playing, cueing > 0 { cueing -= dt; return }
@@ -39,6 +41,9 @@ import XCTest
         self.time = time
         appSeeks.append(time)
         frozen = false
+        let event = duringSeek
+        duringSeek = nil
+        await event?()
     }
 }
 
@@ -368,6 +373,50 @@ final class DubSessionTests: XCTestCase {
         XCTAssertEqual(session.phase, .failed(Problem("使い切りました")))
         XCTAssertFalse(stage.isTaken)
         XCTAssertFalse(stage.playing, "急に元の声を鳴らさない")
+        XCTAssertTrue(session.wasPlaying)
+    }
+
+    func testTryingAgainMovesThePictureThatTheAppStopped() async {
+        stage.playing = false
+        make(evenScript())
+        let run = Task { await session.run(isHeld: true) }
+        for _ in 0..<100 where output.spoken.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(session.phase, .speaking)
+        XCTAssertTrue(stage.playing)
+        session.halt()
+        await run.value
+        XCTAssertFalse(output.playing, "やめた後は鳴らさない")
+    }
+
+    func testFailureWhilePausedStaysPaused() async {
+        stage.playing = false
+        make([Passage(id: 0, start: 0, end: 20, source: "x", lines: nil)], translate: { _ in
+            try await Task.sleep(nanoseconds: 50_000_000)
+            throw Problem("使い切りました")
+        })
+        await session.begin()
+        await play(1.5)
+        XCTAssertEqual(session.phase, .paused)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(session.phase, .failed(Problem("使い切りました")))
+        XCTAssertFalse(session.wasPlaying)
+    }
+
+    func testChoicesMadeWhileThePictureMovesAreKept() async {
+        for choosesLine in [true, false] {
+            stage.time = 0
+            output.spoken = []
+            make(evenScript())
+            await session.begin()
+            await play(0.02) // 声を作り始める
+            stage.time = 5   // その間に、映像が先へ進んでしまった
+            stage.duringSeek = { [unowned self] in
+                if choosesLine { await session.jump(to: LineID(3, 0)) } else { session.change(speak: { Data("0.8 新\($0)".utf8) }) }
+            }
+            await play(0.5)
+            XCTAssertTrue(output.spoken.first?.hasPrefix(choosesLine ? "文3" : "新文0") == true, "\(output.spoken)")
+            session.halt()
+        }
     }
 
     func testUnreadableLineIsSkipped() async {

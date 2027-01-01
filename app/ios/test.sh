@@ -7,10 +7,11 @@ OUT=$(mkdir -p "$1" && cd "$1" && pwd)
 cd "$(dirname "$0")"
 
 ./parts.sh
-python3 ../Tests/StandIn/server.py 8765 >/dev/null 2>&1 &
+python3 ../Tests/StandIn/server.py 8765 >"$OUT/server.log" 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true' EXIT
-until curl -sf http://127.0.0.1:8765/version >/dev/null; do sleep 0.2; done
+curl -sf -m 5 --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:8765/version >/dev/null ||
+  { echo "Error: 身代わりのサーバーが動きません" >&2; cat "$OUT/server.log" >&2; exit 1; }
 export TEST_RUNNER_STANDIN=http://127.0.0.1:8765 TEST_RUNNER_SHOTS=$OUT
 
 # ふつうの大きさのiPhoneのうち、いちばん新しいiOSのもので動かす。先に消して、初めて入れたときと同じにする

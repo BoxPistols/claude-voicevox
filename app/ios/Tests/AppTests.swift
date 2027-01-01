@@ -5,6 +5,8 @@ import XCTest
 
 final class AppTests: XCTestCase {
     func testKeepsTheKeyInTheKeychain() throws {
+        DeepLKey.service = "vv-deepl-test"
+        defer { DeepLKey.service = "vv-deepl" }
         DeepLKey.delete()
         XCTAssertNil(DeepLKey.read())
         try DeepLKey.keep("first:fx")

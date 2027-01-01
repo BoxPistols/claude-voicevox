@@ -40,7 +40,8 @@ public struct Passage: Identifiable, Equatable, Sendable {
 // MARK: - 字幕の手入れ
 
 private let speakers = "ずんだもん|四国めたん|めたん|春日部つむぎ|つむぎ|青山龍星|九州そら|東北きりたん|きりたん|ゆっくり霊夢|ゆっくり魔理沙|霊夢|魔理沙"
-private let noise = regex(#"\[[^\]]{1,16}\]|[（(](?:音楽|拍手|笑い?|BGM|効果音|music|applause|laughter)[)）]|[♪♫]+|>>+"#, [.caseInsensitive])
+/// 角括弧の注記と、話者が替わる印の「>>」。items[0]、[1, 2]、x >> 1 のようなコードは残す
+private let noise = regex(#"[\[（(](?:音楽|拍手|笑い?|BGM|効果音|music|applause|laughter)[\]）)]|(?<![a-z0-9_)\]])\[(?![0-9 ,.:-]*[0-9a-z]?\])[^\]]{1,16}\]|[♪♫]+|(?m:^)\s*>>+|(?<!>)>>+(?!>| ?[0-9])"#, [.caseInsensitive])
 private let label = regex("^\\s*(?:(?:\(speakers))\\s*[：:]|[（(【](?:\(speakers))[)）】])\\s*")
 private let link = regex(#"https?://[^\s、。）)」]+"#)
 private let japaneseBreak = regex(#"(?<=[^\x00-\x7F])[ \t]*[\r\n]+[ \t]*(?=[^\x00-\x7F])"#)

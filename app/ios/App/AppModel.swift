@@ -85,10 +85,10 @@ import UIKit
         wanted = voice
         Task {
             let isReady = await store.download(pack)
+            if isReady { await controller.loadVoices() }
             guard wanted == voice else { return } // 待つ間に、別の声を選んだ
             wanted = nil
             guard isReady else { return }
-            await controller.loadVoices()
             controller.voice = voice
             // 声のデータが無くて止まっていた動画を始める
             if case .failed(let problem) = controller.status, problem.remedy == .chooseVoice { controller.retry() }

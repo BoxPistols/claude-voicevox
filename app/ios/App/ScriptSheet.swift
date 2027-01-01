@@ -80,8 +80,8 @@ private struct TouchObserver: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
             content.onScrollPhaseChange { _, phase in if phase == .interacting { isTouched = true } }
-        } else {
-            content
+        } else { // iOS 17には、動かし始めを知らせる仕組みが無い
+            content.simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in isTouched = true })
         }
     }
 }

@@ -1,4 +1,4 @@
-// YouTubeのページの中で動く部分。アプリから呼ばれたときだけ働く。
+// YouTubeのページの中で動く部分。「この声で聴く」が入っている間と、アプリから呼ばれたときだけ働く。
 //
 // 動画と音声のデータには触らず、ページの作りも変えない。人が画面で行う操作
 // (音の大きさ、速さ、再生と停止、位置の移動、字幕の表示) を代わりに行い、今の様子を返す。
@@ -49,12 +49,12 @@
     if (requests.has(id)) return requests.get(id)
     // 字幕がオフのときは、少しの間だけオンにしてプレーヤーに取りに行かせ、元に戻す
     const button = player()?.querySelector('.ytp-subtitles-button') // 携帯向けのページには無い
-    const isOn = () => (button ? button.getAttribute('aria-pressed') === 'true' : player()?.isSubtitlesOn?.())
+    const isShown = () => (button ? button.getAttribute('aria-pressed') === 'true' : player()?.isSubtitlesOn?.())
     const toggle = () => (player()?.toggleSubtitles ? player().toggleSubtitles() : button?.click())
     const choose = (track) => player()?.setOption?.('captions', 'track', track)
     const setting = 'yt-player-sticky-caption' // 字幕を出すかどうかを、YouTubeが覚えておく場所
     const before = localStorage.getItem(setting)
-    const turnedOn = !isOn()
+    const turnedOn = !isShown()
     if (turnedOn) toggle()
     let hasChosen = false
     for (let n = 0; n < 120 && !requests.has(id) && videoID() === id;) { // 遅い回線では、10秒近くかかる
@@ -69,8 +69,8 @@
       }
     }
     if (hasChosen) choose({})
-    if (turnedOn && isOn() !== false) {
-      toggle()
+    if (turnedOn) {
+      if (isShown() !== false) toggle() // 次の動画へ移っていても、表示は引き継がれているので戻す
       if (before === null) localStorage.removeItem(setting)
       else localStorage.setItem(setting, before)
     }
@@ -113,8 +113,10 @@
 
   // MARK: 再生
 
+  let isOn = false // 「この声で聴く」が入っているか
   let taken = null // 声を替えている間だけ、元の速さと音の大きさを覚えておく
-  let rate = 1
+  let letGo = null // 元の音に戻した動画。アプリに呼ばれるまで、もう消さない
+  let rate = null // アプリが決めた速さ。決めるまでは、元の速さのまま流す
   let seeks = 0
   let lastTime = 0
   let ownSeek = null
@@ -137,9 +139,9 @@
     }
   }
   const unhush = (element) => {
-    element.muted = false
+    element.muted = taken.muted
     element.volume = taken.volume
-    element.playbackRate = isAdvert() ? 1 : taken.rate
+    if (taken.rate !== null) element.playbackRate = isAdvert() ? 1 : taken.rate
   }
 
   // 声を替えている間は音を消し、速さを合わせる。広告は元の音と速さのまま流す。
@@ -156,16 +158,42 @@
     }
     duringAdvert = false
     hush(element)
+    if (rate === null) return
+    if (taken.rate === null) { // ここから速さを動かすので、元の様子を覚える
+      taken.rate = element.playbackRate
+      if (element.volume === 0) taken.volume = 0
+    }
     if (Math.abs(element.playbackRate - rate) > 0.01) element.playbackRate = rate
   }
   // 広告の始まりと終わりは、プレーヤーのclassの変化で分かる
   const advertObserver = new MutationObserver(apply)
+
+  const seize = () => {
+    if (!taken) {
+      const element = video()
+      duringAdvert = isAdvert() // 広告から始まったときは、まだ何も変えていない
+      taken = {
+        rate: null,
+        // 利用者が消していた音は、戻すときも消しておく。iPhoneと広告では、YouTubeが消音で始めることがあり、見分けられない
+        muted: !duringAdvert && !isLocked(element) && (player().isMuted?.() ?? element.muted),
+        volume: element.volume > QUIET ? element.volume : 1,
+      }
+    }
+    advertObserver.observe(player(), { attributes: true, attributeFilter: ['class'] })
+  }
+  // アプリが動画に気付くまでには、少し間がある。その間に元の声が漏れないよう、鳴り始める前に自分で消す
+  const claim = () => {
+    const id = isOn && !taken ? videoID() : null
+    if (id && id !== letGo) seize()
+  }
   // 次の動画へ移ると、YouTubeが音の大きさを設定し直す。元の声が漏れないよう、その場で消す。
   // volumechangeは、直後に次の動画を読み込むと届かない
-  for (const change of ['volumechange', 'loadstart', 'playing']) {
+  for (const change of ['volumechange', 'loadstart', 'play', 'playing']) {
     document.addEventListener(change, ({ target }) => {
-      const isTugOfWar = performance.now() - hushedAt < 10 // 消した直後に戻されたら、続けて争わない
-      if (target === video() && !isTugOfWar) apply()
+      if (target !== video()) return
+      if (change === 'volumechange' && performance.now() - hushedAt < 10) return // 消した直後に戻されたら、続けて争わない
+      claim()
+      apply()
     }, true)
   }
 
@@ -208,19 +236,26 @@
       }
     },
     captions,
+    setOn(value) {
+      isOn = value
+      if (!isOn) return
+      letGo = null
+      claim()
+      apply()
+    },
     take() {
-      const element = video()
-      if (!element) return
-      if (!taken) duringAdvert = isAdvert() // 広告から始まったときは、まだ何も変えていない
-      taken ??= { rate: element.playbackRate, volume: element.volume > QUIET ? element.volume : 1 }
+      if (!video()) return
+      seize()
+      letGo = null
       rate = 1
-      advertObserver.observe(player(), { attributes: true, attributeFilter: ['class'] })
       apply()
     },
     release() {
       const element = video()
       if (taken && element) unhush(element)
       taken = null
+      rate = null
+      letGo = videoID()
     },
     setRate(value) {
       rate = value

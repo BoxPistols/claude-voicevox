@@ -37,6 +37,7 @@ LOCK = STATE / "speak.lock"
 TAG = "vv-yt"
 
 CHECK_SENTENCES = 10
+BUSY = (429, 502, 503, 504)  # 文のせいではなく、VOICEVOXの側の都合で断られたとき
 NOTHING_MADE = "1文も合成できませんでした。話者ID %d があるか 'vv -l' で確かめてください"
 
 
@@ -59,7 +60,10 @@ def log(message):
 # ---- 字幕 → 文 ----
 
 SPEAKERS = "ずんだもん|四国めたん|めたん|春日部つむぎ|つむぎ|青山龍星|九州そら|東北きりたん|きりたん"
-NOISE = re.compile(r"\[[^\]]{1,12}\]|[（(](?:音楽|拍手|笑い?|BGM|効果音)[)）]|[♪♫]+|>>+")
+NOISE = re.compile(  # [音楽] などの注記と、話す人が替わる印の >>。array[0] や a >> 2 は残す
+    r"[\[（(](?:音楽|拍手|笑い?|BGM|効果音|music|applause|laughter)[\]）)]|"
+    r"(?<![a-z0-9_)\]])\[(?![0-9 ,.:-]*[0-9a-z]?\])[^\]]{1,16}\]|[♪♫]+|(?m:^)\s*>>+|(?<!>)>>+(?!>| ?[0-9])", re.I)
+SPACED = "A-Za-z0-9\u00c0-\u0dff\u10a0-\u177f\u1800-\u1fff\uac00-\ud7a3"  # 語の間に空白を入れる文字
 LABEL = re.compile(r"^\s*(?:(?:%s)\s*[：:]|[（(【](?:%s)[)）】])\s*" % (SPEAKERS, SPEAKERS))
 SENTENCE_END = re.compile(
     r"(?:です|ます|ました|でした|ません|ましょう|でしょう|ください|(?:な|る|た|い)のだ|"
@@ -115,10 +119,10 @@ def parse_timed(raw, rolling):
 
 
 def join(parts):
-    """日本語はそのまま、英単語同士は空白を入れてつなぐ。"""
+    """日本語はそのまま、英語など空白で区切る言語は、空白を入れてつなぐ。"""
     out = ""
     for part in parts:
-        if out and re.search(r"[A-Za-z0-9,.]$", out) and re.match(r"[A-Za-z0-9]", part):
+        if out and re.search(r"[%s,.!?'\")]$" % SPACED, out) and re.match(r"[%s(]" % SPACED, part):
             out += " "
         out += part
     return out
@@ -361,8 +365,15 @@ class Voicevox:
         request = urllib.request.Request(
             "%s%s?%s" % (self.host, path, urllib.parse.urlencode(params)),
             data=body or b"", headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(request, timeout=300) as response:
-            return response.read()
+        for wait in (0.5, 2, None):
+            try:
+                with urllib.request.urlopen(request, timeout=300) as response:
+                    return response.read()
+            except urllib.error.HTTPError as e:
+                # 混み合いや一時的な不調なら、少し待つと作れることがある
+                if wait is None or (e.code not in BUSY and e.code < 500):
+                    raise
+            time.sleep(wait)
 
     def synthesize(self, text, reuse=True):
         # 話者の番号はエンジンごとに付くので、どのエンジンで作ったかも区別する
@@ -737,18 +748,26 @@ def make_audio(url, folder):
     engine = Voicevox(base["host"], int(base["speaker"]), float(base["speed"]), chunks)
     wake_engine(engine)
     log("%s (%d文) を合成しています…" % (title, len(sentences)))
-    made = []
+    made, missed = [], 0
     for s in sentences:
         try:
             made.append(engine.synthesize(s))
-        except urllib.error.HTTPError:
+            missed = 0
+        except urllib.error.HTTPError as e:
+            if e.code in BUSY:  # 抜けのある音声を残さず、作った分から続ける
+                raise EngineDown("VOICEVOXが混み合っています (HTTP %d)。後で続きから作ります" % e.code)
+            missed += 1
+            if missed == 3:
+                raise UserError("3文続けて合成できませんでした (HTTP %d)。VOICEVOXを開き直すか、話者ID %s があるか確かめてください"
+                                % (e.code, base["speaker"]))
             log("  合成できず、飛ばします: %s" % s[:30])
         except OSError as e:
             raise EngineDown("合成の途中でVOICEVOXが応答しなくなりました: %s" % e)
     if not made:
         raise UserError("1文も合成できませんでした")
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title).strip(" .")[:60] or "動画"
-    out = folder / ("%s %s.m4a" % (time.strftime("%Y-%m-%d"), name))
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title).strip(" .")[:50] or "動画"
+    # 題名が同じ別の動画を上書きしないよう、動画のIDも付ける
+    out = folder / ("%s %s [%s].m4a" % (time.strftime("%Y-%m-%d"), name, url.split("=")[1]))
     export(made, out)
     shutil.rmtree(chunks, ignore_errors=True)  # 書き出した後は不要で、1本で数十MBになる
     return out

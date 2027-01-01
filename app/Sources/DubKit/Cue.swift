@@ -46,6 +46,11 @@ public func parseCaptions(json3 data: Data) throws -> [Cue] {
         let shown = start + (event.dDurationMs ?? 0) / 1000
         let end = max(start, next > start ? min(shown, next) : shown)
         let segments = (event.segs ?? []).filter { !($0.utf8 ?? "").isEmpty }
+        // 途中の時刻が無ければ、分けずに1つの文章とみなす。分けると、最後のほかは長さが0になる
+        guard segments.contains(where: { $0.tOffsetMs != nil }) else {
+            let text = segments.compactMap(\.utf8).joined()
+            return Cue(text, start, min(end, start + longestSpeech(text)))
+        }
         let starts = segments.map { min(end, start + ($0.tOffsetMs ?? 0) / 1000) }
         return Cue(words: segments.enumerated().map { n, segment in
             let text = segment.utf8 ?? ""

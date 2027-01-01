@@ -14,13 +14,15 @@ public struct Readings: Sendable {
     ]
 
     private let words: [String: String]
-    private let pattern: NSRegularExpression?
+    private let pattern: NSRegularExpression
 
     /// 自分で決めた読みは、用意した読みより優先する。
     public init(custom: [String: String] = [:]) {
         var words: [String: String] = [:]
-        for (word, reading) in Readings.standard.merging(custom, uniquingKeysWith: { _, new in new })
-        where !word.isEmpty { words[word.lowercased()] = reading }
+        // 大文字と小文字は区別しない。自分で決めた読みを後から入れて、上書きする
+        for list in [Readings.standard, custom] {
+            for (word, reading) in list.sorted(by: { $0.key < $1.key }) where !word.isEmpty { words[word.lowercased()] = reading }
+        }
         self.words = words
         // 長い語から順に比べ、英数字の途中では置き換えない
         let choices = words.keys.sorted { ($0.count, $0) > ($1.count, $1) }.map { word -> String in
@@ -28,29 +30,25 @@ public struct Readings: Sendable {
             return (edge(word.first) ? "(?<![A-Za-z0-9])" : "") + NSRegularExpression.escapedPattern(for: word)
                 + (edge(word.last) ? "(?![A-Za-z0-9])" : "")
         }
-        pattern = choices.isEmpty ? nil : regex(choices.joined(separator: "|"), [.caseInsensitive])
+        // 語と語尾を1度に調べる。語尾を先に置き換えると、自分で決めた「Next.js」などが見つからなくなる
+        pattern = regex((["(?i:\(choices.joined(separator: "|")))"] + Readings.suffixes.map { "(\($0.0))" }).joined(separator: "|"))
     }
 
-    private static let suffixes: [(NSRegularExpression, String)] = [
-        (regex(#"(?<=[A-Za-z])\.js(?![A-Za-z])"#, [.caseInsensitive]), "ジェイエス"),
-        (regex(#"\.json(?![A-Za-z])"#, [.caseInsensitive]), "ドットジェイソン"),
-        (regex(#"\.env(?![A-Za-z])"#), "ドットエンブ"),
-        (regex(#"(?<=[0-9]) ?ms(?![A-Za-z])"#), "ミリ秒"),
+    private static let suffixes = [
+        (#"(?<=[A-Za-z])\.(?i:js)(?![A-Za-z])"#, "ジェイエス"),
+        (#"\.(?i:json)(?![A-Za-z])"#, "ドットジェイソン"),
+        (#"\.env(?![A-Za-z])"#, "ドットエンブ"),
+        (#"(?<=[0-9]) ?ms(?![A-Za-z])"#, "ミリ秒"),
     ]
 
     public func apply(to text: String) -> String {
-        var result = text
-        for (suffix, reading) in Readings.suffixes {
-            result = suffix.stringByReplacingMatches(in: result, range: NSRange(location: 0, length: result.utf16.count),
-                                                     withTemplate: NSRegularExpression.escapedTemplate(for: reading))
-        }
-        guard let pattern else { return result }
-        let source = result as NSString
+        let source = text as NSString
         var output = "", position = 0
-        for match in pattern.matches(in: result, range: NSRange(location: 0, length: source.length)) {
+        for match in pattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
             let word = source.substring(with: match.range)
+            let suffix = Readings.suffixes.indices.first { match.range(at: $0 + 1).location != NSNotFound }
             output += source.substring(with: NSRange(location: position, length: match.range.location - position))
-            output += words[word.lowercased()] ?? word
+            output += suffix.map { Readings.suffixes[$0].1 } ?? words[word.lowercased()] ?? word
             position = match.range.upperBound
         }
         return output + source.substring(from: position)

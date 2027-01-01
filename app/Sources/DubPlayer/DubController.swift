@@ -66,9 +66,12 @@ import Foundation
     private var watcher: Task<Void, Never>?
     private var session: DubSession?
     private var pendingChange: Task<Void, Never>?
+    private var sampling: Task<Void, Never>?
     private var scripts: [String: [Passage]] = [:]
     /// 読めなかった動画。別の動画を開くか、もう一度試すまで触らない
     private var givenUp: String?
+    /// 続けられなくなって、アプリが映像を止めた動画。次に読み始めるときは、映像も動かす
+    private var interrupted: String?
     private var opened: Set<EngineKind> = []
     private var activity: (token: NSObjectProtocol, options: ProcessInfo.ActivityOptions)?
     /// 動画のページで待っているとき。再生が始まるのを待つ動画 (情報が届くのを待つ間はnil) と、待ち始めた時刻
@@ -115,7 +118,11 @@ import Foundation
     /// アプリを終える前に呼ぶ。YouTubeが小さい音量のまま覚えないよう、元に戻しておく。
     public func finish() async {
         watcher?.cancel()
+        sampling?.cancel()
+        session?.halt()
         output.stop()
+        sampleOutput.stop()
+        stage.isOn = false
         await stage.release()
     }
 
@@ -147,13 +154,16 @@ import Foundation
     public func playSample() {
         let line = current.flatMap { id in script[id.passage].lines?[id.index].text }
         let speak = speaker()
-        Task {
+        sampling?.cancel()
+        sampling = Task {
             do {
                 try await checkVoice()
                 let audio = try await speak(line ?? "この声で動画を読みます。ReactやTypeScriptの話も、聞き取りやすいですか。")
+                try Task.checkCancellation() // 作る間に、別の声を試したか、動画を読み始めた
                 _ = try sampleOutput.start(audio)
                 sampleProblem = nil
             } catch {
+                guard !Task.isCancelled else { return }
                 sampleProblem = error as? Problem ?? Problem("この声では読めませんでした")
             }
         }
@@ -180,7 +190,7 @@ import Foundation
     public func loadVoices() async {
         var found: [Voice] = []
         for kind in maker == nil ? EngineKind.allCases : [.voicevox] { found += (try? await engine(kind).voices()) ?? [] }
-        if !found.isEmpty { voices = found }
+        if !found.isEmpty, !Task.isCancelled { voices = found } // 途中でやめたときは、一部しか届いていない
     }
 
     private func engine(_ kind: EngineKind) -> VoiceMaker { maker ?? VoiceEngine(kind, address: address(of: kind)) }
@@ -230,16 +240,18 @@ import Foundation
 
     private func switched() {
         givenUp = nil
+        interrupted = nil
         waiting = nil
         let previous = watcher, session = session
         previous?.cancel()
         self.session = nil
         clear()
         show(isOn ? .waiting : .off)
+        stage.isOn = isOn
         watcher = Task {
             // 前の処理が終わってから始める。順が前後すると、元の音と声が重なる
             await session?.stop()
-            await stage.release()
+            if !isOn { await stage.release() }
             await previous?.value
             guard isOn else { return await stage.release() }
             while !Task.isCancelled {
@@ -284,7 +296,10 @@ import Foundation
         // 声のアプリが後から起動したら、続きを始める
         if givenUp == video.id, case .failed(let problem) = status, case .openEngine(let kind) = problem.remedy,
            await engine(kind).isRunning() { givenUp = nil }
-        guard givenUp != video.id, let state else { return }
+        // 読めなかった動画は、元の音で流す。ページを読み直すと、ページの側でまた消しているので、見るたびに戻す
+        if givenUp == video.id { return await stage.release() }
+        givenUp = nil
+        guard let state else { return }
         if state.isAdvert { return await waitForAdvert() }
         // 再生が始まるまでは、字幕が届かず、広告が挟まるかどうかも分からない
         if video.isPlayable, !video.isLive, !state.hasStarted, canWait(3, for: video.id) {
@@ -318,7 +333,7 @@ import Foundation
         do {
             if !video.isPlayable { throw Problem("再生できない動画です。ページの案内を見てください", .retry) }
             if video.isLive { throw Problem("ライブ配信は読めません。録画に字幕が付くと読めます") }
-            try await wake(voice.engine)
+            try await wake(voice.engine, for: video)
             try await checkVoice()
             let (passages, translate) = try await prepareScript(of: video)
             try Task.checkCancellation()
@@ -338,9 +353,14 @@ import Foundation
             }
             self.session = session
             script = passages
-            await session.run()
+            let isHeld = interrupted == video.id
+            interrupted = nil
+            await session.run(isHeld: isHeld)
             guard !Task.isCancelled else { return }
-            if case .failed(let problem) = session.phase { throw problem }
+            if case .failed(let problem) = session.phase {
+                if session.wasPlaying { interrupted = video.id }
+                throw problem
+            }
             self.session = nil // 別の動画へ移った
             clear()
             show(.loading)
@@ -354,12 +374,13 @@ import Foundation
     }
 
     /// 声のアプリが動いていなければ、開いて準備ができるまで待つ。
-    private func wake(_ kind: EngineKind) async throws {
+    private func wake(_ kind: EngineKind, for video: Video) async throws {
         let engine = engine(kind)
         if await engine.isRunning() {
             if !voices.contains(where: { $0.engine == kind }) { await loadVoices() }
             return
         }
+        try Task.checkCancellation() // 確かめる間に「この声で聴く」を切ったときは、開かない
         let problem = engine.notRunning
         guard opened.insert(kind).inserted, openEngine(kind) else { throw problem }
         show(.startingEngine(kind))
@@ -373,6 +394,7 @@ import Foundation
             show(.loading)
             return
         }
+        interrupted = video.id
         throw problem
     }
 
@@ -426,7 +448,11 @@ import Foundation
     private func statusChanged(from old: Status) {
         guard status != old else { return }
         journal.note("\(status)")
-        if status == .running(.speaking) { sampleProblem = nil } // 声は出ている
+        if status == .running(.speaking) { // 試しの声と、動画を読む声を重ねない
+            sampling?.cancel()
+            sampleOutput.stop()
+            sampleProblem = nil
+        }
         #if os(macOS)
         keepAwake()
         #endif
