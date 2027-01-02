@@ -131,20 +131,27 @@ private struct VoiceSets: View {
                 .accessibilityAddTraits(isCurrent ? .isSelected : [])
             }
             Spacer(minLength: 0)
-            saving
+            SavingMenu(sets: controller.sets, controller: controller)
         }
     }
+}
 
-    private var saving: some View {
+/// 今の声を残すメニュー。ControlBarのメニューと同じ理由で、controllerの変化を見張らせない。
+/// 読んでいる間に開いても、文が進んだときに項目が作り直されない。
+private struct SavingMenu: View {
+    let sets: [String: VoiceSet]
+    let controller: DubController
+
+    var body: some View {
         Menu("保存") {
             ForEach(DubController.setNames, id: \.self) { name in
-                Button(controller.sets[name].map { "\(name)を置き換える（\($0.name)）" } ?? "\(name)に保存") { controller.save(as: name) }
+                Button(sets[name].map { "\(name)を置き換える（\($0.name)）" } ?? "\(name)に保存") { controller.save(as: name) }
             }
-            if !controller.sets.isEmpty {
+            if !sets.isEmpty {
                 Divider()
                 Menu("空にする") {
-                    ForEach(controller.sets.keys.sorted(), id: \.self) { name in
-                        Button("\(name)（\(controller.sets[name]?.name ?? "")）", role: .destructive) { controller.forget(name) }
+                    ForEach(sets.keys.sorted(), id: \.self) { name in
+                        Button("\(name)（\(sets[name]?.name ?? "")）", role: .destructive) { controller.forget(name) }
                     }
                 }
             }
