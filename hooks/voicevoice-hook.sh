@@ -76,6 +76,6 @@ fi
 # 同じセッションの古い読み上げは打ち切る (他セッションには触れない)
 "$VV" cancel --tag "$SESSION" >/dev/null 2>&1
 
-"$VV" --tag "$SESSION" "$TEXT" >/dev/null 2>&1 &
+"$VV" --short --tag "$SESSION" "$TEXT" >/dev/null 2>&1 &
 
 exit 0

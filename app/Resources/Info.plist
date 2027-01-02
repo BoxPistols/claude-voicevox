@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>io.github.boxpistols.koekae</string>
+	<key>CFBundleName</key><string>Koekae</string>
+	<key>CFBundleDisplayName</key><string>Koekae</string>
+	<key>LSHasLocalizedDisplayName</key><true/>
+	<key>CFBundleExecutable</key><string>Koekae</string>
+	<key>CFBundleIconFile</key><string>Koekae</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleDevelopmentRegion</key><string>ja</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<!-- VOICEVOXとAivisSpeechは、このMacの中でhttpで待ち受けている -->
+	<key>NSAppTransportSecurity</key>
+	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
+	<!-- ブラウザのブックマークから「koekae:動画のURL」で開く -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>動画のURL</string>
+			<key>CFBundleURLSchemes</key><array><string>koekae</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>

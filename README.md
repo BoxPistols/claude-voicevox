@@ -5,6 +5,8 @@ Claude Code の応答を [VOICEVOX](https://voicevox.hiroshiba.jp/) か [AivisSp
 
 ターミナルを注視していられないときに、Claude Code が何を返したかを耳で追うための道具です。
 
+YouTubeの動画を別の声で聴くアプリ「声替え」も入っています。使い方は[Mac版](docs/app.md)と[iPhone版](docs/iphone.md)にあります。
+
 ```mermaid
 flowchart LR
     A["Claude Code<br/>応答完了"] --> B["Stop フック<br/>voicevoice-hook.sh"]
@@ -14,7 +16,7 @@ flowchart LR
     D --> E["Markdown 除去<br/>コード・表・URL"]
     E --> F{"長文?"}
     F -->|要約フィルタあり| G["VV_SUMMARIZER"]
-    F -->|なし| H["500 文字で打ち切り"]
+    F -->|なし| H["8 秒を目安に"]
     G --> I["vv"]
     H --> I
     I --> J["VOICEVOX / AivisSpeech<br/>audio_query → speedScale → synthesis"]
@@ -44,6 +46,7 @@ flowchart LR
 - `jq` (`brew install jq`)
 - `curl` / `python3` / `perl` — macOS 標準で入っています
 - [Claude Code](https://claude.com/claude-code) — 自動読み上げを使う場合のみ
+- `yt-dlp` / `deno` (`brew install yt-dlp deno`) — `vv yt`を使う場合のみ
 
 ## インストール
 
@@ -93,6 +96,11 @@ vv engines                           # どちらが起動していて、どち�
 | `vv cancel` | 再生中・待機中・合成中の読み上げをすべて止める |
 | `vv cancel --tag ID` | 指定したセッションの読み上げだけを止める |
 | `vv queue` | 順番待ちの一覧を出す |
+| `vv yt URL` | YouTube動画の字幕を読み直す（[docs/youtube.md](docs/youtube.md)） |
+| `vv iphone on` / `off` / `status` | iPhoneから送ったURLを音声にして返す（[docs/youtube.md](docs/youtube.md#iphoneで聴く)） |
+| `vv voice A` | 動画を読む声を、保存したA・B・Cなどに切り替える（[保存のしかた](docs/youtube.md#声を保存して切り替える)） |
+| `vv deepl` | 海外の動画を訳すDeepLのAPIキーを登録する |
+| `vv config ytSpeaker ID` | `vv yt`で使う話者を変える（既定は126の里石ユカ） |
 | `vv config show` | 今の設定を出す |
 | `vv config engine 名前` | `auto`（既定）・`voicevox`・`aivis`のどれかに決める |
 | `vv config speaker ID` | VOICEVOXの話者を固定する |
@@ -100,6 +108,7 @@ vv engines                           # どちらが起動していて、どち�
 | `vv config speed 値` | 話速を固定する（0.5〜2.0、1.0が標準） |
 | `vv config host URL` | VOICEVOXの接続先を変える |
 | `vv config aivisHost URL` | AivisSpeechの接続先を変える |
+| `vv sec 秒` | 自動読み上げの長さの目安を変える。既定は8秒、`0`で秒数の制限なし |
 | `vv config waitTimeout 秒` | 順番待ちの上限を変える |
 
 ### オプション一覧
@@ -128,7 +137,8 @@ vv engines                           # どちらが起動していて、どち�
 | `VV_AIVIS_HOST` | `http://127.0.0.1:10101` | `vv` | AivisSpeechの接続先 |
 | `VV_SPEED` | 設定ファイルの値 | `vv` | 話速 |
 | `VV_HOST` | `http://127.0.0.1:50021` | `vv` | VOICEVOXの接続先 |
-| `VV_MAXLEN` | `500` | フック | 自動読み上げで読む最大文字数。超えた分は「以下省略」になる |
+| `VV_MAXLEN` | `500` | フック | 自動読み上げで読む最大文字数。`vv sec`の秒数に関わらず先に効き、超えた分は「以下省略」になる |
+| `VV_MAX_SECONDS` | `8` | `vv` | 自動読み上げの長さの目安（秒） |
 | `VV_SUMMARIZER` | なし | フック | 長い応答を要約するコマンド（[読み上げ文字数と要約](#読み上げ文字数と要約)） |
 | `VV_CONFIG` | `~/.config/voicevoice/config.json` | 両方 | 設定ファイルの場所 |
 | `VV_STATE` | `~/.local/state/voicevoice` | `vv` | 順番待ちと取り消しの記録の置き場 |
@@ -222,8 +232,9 @@ vv cancel --tag SESSION_ID # 特定セッションだけ取り消す
 
 ## 読み上げ文字数と要約
 
-既定では 500 文字で打ち切ります (`VV_MAXLEN` で変更可)。
-それを超える応答を要約してから読み上げたい場合は、フィルタコマンドを差し込めます。
+既定では8秒を目安に、文の終わりか読点までを読みます（`vv sec 15`のように変更できます）。切りのよい所で終わるため、およそ6〜10秒になります。返事が短ければ、その分だけ短く終わります。`vv sec 0`なら秒数の制限をなくします。
+
+秒数の設定に関わらず、500文字を超えた分は先に切り、末尾に「以下省略」と付けます。長く読ませたいときは、秒数と一緒に`VV_MAXLEN`も大きくしてください。500文字を超える応答を要約してから読み上げたい場合は、フィルタコマンドを差し込めます。
 
 ```bash
 export VV_SUMMARIZER="/path/to/claude-voicevox/examples/summarize-openai.sh"
@@ -246,6 +257,9 @@ export OPENAI_API_KEY="sk-..."
 ## ドキュメント
 
 - [docs/setup.md](docs/setup.md) — ゼロから環境を作る手順
+- [docs/app.md](docs/app.md) — YouTubeを別の声で聴くMacアプリ「声替え」
+- [docs/iphone.md](docs/iphone.md) — 「声替え」のiPhone版
+- [docs/youtube.md](docs/youtube.md) — YouTube動画を別の声で聴く（ターミナル）
 - [docs/architecture.md](docs/architecture.md) — キューの設計と、なぜこの作りにしたか
 - [docs/troubleshooting.md](docs/troubleshooting.md) — 音が出ないときの切り分け
 

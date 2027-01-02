@@ -21,6 +21,7 @@ SPEAKER=126
 SPEED=1.3
 HOST="http://127.0.0.1:50021"
 WAIT_TIMEOUT=180
+MAX_SECONDS=8                              # --short で読む長さの目安。0 なら制限なし
 ENGINE="auto"                              # auto | voicevox | aivis
 AIVIS_HOST="http://127.0.0.1:10101"
 AIVIS_SPEAKER=""                           # 空なら、最初に見つかった話者
@@ -29,6 +30,7 @@ if [ -f "$CONFIG" ]; then
   SPEAKER=$("$JQ" -r ".speaker // $SPEAKER" "$CONFIG" 2>/dev/null || echo "$SPEAKER")
   SPEED=$("$JQ" -r ".speed // $SPEED" "$CONFIG" 2>/dev/null || echo "$SPEED")
   HOST=$("$JQ" -r ".host // \"$HOST\"" "$CONFIG" 2>/dev/null || echo "$HOST")
+  MAX_SECONDS=$("$JQ" -r ".maxSeconds // $MAX_SECONDS" "$CONFIG" 2>/dev/null || echo "$MAX_SECONDS")
   WAIT_TIMEOUT=$("$JQ" -r ".waitTimeout // $WAIT_TIMEOUT" "$CONFIG" 2>/dev/null || echo "$WAIT_TIMEOUT")
   ENGINE=$("$JQ" -r ".engine // \"$ENGINE\"" "$CONFIG" 2>/dev/null || echo "$ENGINE")
   AIVIS_HOST=$("$JQ" -r ".aivisHost // \"$AIVIS_HOST\"" "$CONFIG" 2>/dev/null || echo "$AIVIS_HOST")
@@ -36,6 +38,8 @@ if [ -f "$CONFIG" ]; then
 fi
 [ -n "$VV_SPEAKER" ] && SPEAKER="$VV_SPEAKER"
 [ -n "$VV_SPEED" ] && SPEED="$VV_SPEED"
+[ -n "$VV_MAX_SECONDS" ] && MAX_SECONDS="$VV_MAX_SECONDS"
+SHORT=0
 [ -n "$VV_HOST" ] && HOST="$VV_HOST"
 [ -n "$VV_ENGINE" ] && ENGINE="$VV_ENGINE"
 [ -n "$VV_AIVIS_HOST" ] && AIVIS_HOST="$VV_AIVIS_HOST"
@@ -48,6 +52,9 @@ USE_QUEUE=1
 LIST=0
 ARG_SPEAKER=""
 ARG_HOST=""
+ARG_SPEED=""
+VOICE=""
+TUNE='{}'                                  # 高さ・抑揚・間。--voice で選んだ声のもの
 
 usage() {
   cat <<'USAGE'
@@ -62,23 +69,34 @@ vv - VOICEVOX / AivisSpeech 読み上げ (話速制御 + 読み上げ順の直�
 オプション:
   -s, --speaker ID    話者ID
       --speed VALUE   話速 0.5-2.0
+      --voice A       vv voice で保存した声で読む
   -e, --engine NAME   auto | voicevox | aivis。auto は VOICEVOX、無ければ AivisSpeech
   -H, --host URL      エンジンの接続先
   -o, --out FILE      再生せず WAV を保存
       --tag NAME      セッション識別子。同じ tag の再生は新しいもので置き換わる
       --no-queue      順番待ちせず即座に再生する
+      --short         vv sec の秒数を目安に、切りのよい所までを読む
   -l, --list          話者一覧
   -h, --help          このヘルプ
 
 サブコマンド:
   vv config show                 現在の設定を表示
   vv config speaker|speed|host|waitTimeout <値>
+  vv sec [秒]                    自動読み上げの長さの目安。0 で制限なし。省くと今の値
+  vv config ytSpeaker <値>       vv yt で使う話者
   vv config engine auto|voicevox|aivis
   vv config aivisSpeaker|aivisHost <値>
   vv engines                     エンジンの起動状態と、いま使われる方
   vv cancel [--tag NAME]         再生中/待機中を取り消す
   vv queue                       待機中の一覧
   vv on|off|status               自動読み上げの有効化 / 無効化 / 状態表示
+  vv yt <URL>                    YouTube動画の字幕を読み直す (詳細は vv yt -h)
+  vv voice                       動画を読む声の一覧。A・B・C などの名前で保存できる
+  vv voice A                     Aに保存した声に切り替える。off で元の声に戻す
+  vv voice A -s 13 --speed 1.4 --pitch -0.03 --intonation 0.9 --pause 0.8
+                                 Aに保存する。AivisSpeechの声は -e aivis も付ける
+  vv deepl                       DeepLのAPIキーを登録する (海外の動画の翻訳に使う)
+  vv iphone on|off|status|run    iPhoneから送ったURLを音声にして返す
 
 複数のターミナルから同時に呼ばれても、先着順に1つずつ読み上げる。
 USAGE
@@ -141,6 +159,11 @@ cancelled() {
 # voicevoice本体が無くても動くよう、フラグはフックと同じパスを直接扱う
 FLAG="${VV_FLAG:-$HOME/.voicevoice_enabled}"
 
+if [ "$1" = "sec" ]; then
+  [ $# -ge 2 ] || { echo "$MAX_SECONDS"; exit 0; }
+  set -- config maxSeconds "${2%s}"
+fi
+
 case "$1" in
   on)
     touch "$FLAG" && echo "自動読み上げ: ON"; exit $? ;;
@@ -149,6 +172,11 @@ case "$1" in
   status)
     if [ -f "$FLAG" ]; then echo "自動読み上げ: ON"; else echo "自動読み上げ: OFF"; fi
     exit 0 ;;
+  iphone|voice|deepl)
+    exec "$(dirname "$0")/vv-yt" "$@" ;;
+  yt)
+    shift
+    exec "$(dirname "$0")/vv-yt" "$@" ;;
   engines)
     if alive "$HOST"; then echo "VOICEVOX     起動中  $HOST"; else echo "VOICEVOX     停止    $HOST"; fi
     if alive "$AIVIS_HOST"; then echo "AivisSpeech  起動中  $AIVIS_HOST"; else echo "AivisSpeech  停止    $AIVIS_HOST"; fi
@@ -188,7 +216,7 @@ case "$1" in
     [ -f "$CONFIG" ] || echo '{}' > "$CONFIG"
     case "$1" in
       show|"") "$JQ" . "$CONFIG"; exit 0 ;;
-      speaker|speed|host|waitTimeout|engine|aivisSpeaker|aivisHost)
+      speaker|speed|host|waitTimeout|engine|aivisSpeaker|aivisHost|ytSpeaker|maxSeconds)
         key="$1"; val="$2"
         [ -z "$val" ] && { echo "Error: $key の値が必要です" >&2; exit 1; }
         if [ "$key" = "engine" ]; then
@@ -206,22 +234,35 @@ esac
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -s|--speaker|-e|--engine|--speed|-H|--host|-o|--out|--tag)
+    -s|--speaker|-e|--engine|--speed|--voice|-H|--host|-o|--out|--tag)
       [ $# -ge 2 ] || { echo "Error: $1 には値が必要です" >&2; exit 1; } ;;
   esac
   case "$1" in
     -s|--speaker) ARG_SPEAKER="$2"; shift 2 ;;
     -e|--engine)  ENGINE="$2";  shift 2 ;;
-    --speed)      SPEED="$2";   shift 2 ;;
+    --speed)      ARG_SPEED="$2"; shift 2 ;;
+    --voice)      VOICE=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]'); shift 2 ;;
     -H|--host)    ARG_HOST="$2"; shift 2 ;;
     -o|--out)     OUT="$2";     shift 2 ;;
     --tag)        TAG="$2";     shift 2 ;;
     --no-queue)   USE_QUEUE=0;  shift ;;
+    --short)      SHORT=1;      shift ;;
     -l|--list)    LIST=1;       shift ;;
     -h|--help)    usage; exit 0 ;;
     *)            TEXT="$TEXT$1"; shift ;;
   esac
 done
+
+if [ -n "$VOICE" ]; then
+  SAVED=$("$JQ" -c --arg n "$VOICE" '.voices[$n] // empty' "$CONFIG" 2>/dev/null)
+  [ -n "$SAVED" ] || { echo "Error: 声「$VOICE」は保存されていません。'vv voice' で一覧を表示します" >&2; exit 1; }
+  ENGINE=$("$JQ" -r .engine <<<"$SAVED")
+  [ -n "$ARG_SPEAKER" ] || ARG_SPEAKER=$("$JQ" -r .speaker <<<"$SAVED")
+  SPEED=$("$JQ" -r .speed <<<"$SAVED")
+  TUNE=$("$JQ" -c '{pitchScale: .pitch, intonationScale: .intonation, pauseLengthScale: .pause,
+    postPhonemeLength: (if .pause then .pause * 0.1 else null end)} | with_entries(select(.value != null))' <<<"$SAVED")
+fi
+[ -n "$ARG_SPEED" ] && SPEED="$ARG_SPEED"
 
 pick_engine
 alive "$HOST" || {
@@ -251,6 +292,51 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# ---- 長さの調整 ----
+# 目安の75〜125%に収まるよう、文の終わりか読点までを残す。どちらも無い長い文だけ文字数で切る
+fit_text() {
+  python3 -c '
+import json, re, sys, urllib.parse, urllib.request
+host, speaker, limit, text = sys.argv[1], sys.argv[2], float(sys.argv[3]) * float(sys.argv[4]), sys.argv[5]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+def seconds(part):
+    url = host + "/audio_query?" + urllib.parse.urlencode({"text": part, "speaker": speaker})
+    with opener.open(urllib.request.Request(url, method="POST"), timeout=20) as r:
+        query = json.load(r)
+    phrases = query.get("accent_phrases") or []
+    moras = [m for p in phrases for m in p["moras"] + [p.get("pause_mora")] if m]
+    total = sum((m.get("consonant_length") or 0) + (m.get("vowel_length") or 0) for m in moras)
+    edges = query.get("prePhonemeLength", 0) + query.get("postPhonemeLength", 0)
+    return (total or len(moras) * 0.12) + edges  # AivisSpeech は長さを返さないので、拍の数から見積もる
+
+spoken = lambda t: re.search(r"\w", t)
+
+def add(kept, parts):
+    """上限に収まる分だけ足し、入らなかった最初の部分も返す"""
+    for part in parts:
+        if spoken(part) and seconds(kept + part) > limit:
+            return kept, part
+        kept += part
+    return kept, ""
+
+out, rest = add("", re.findall(r"[^。！？!?\n]*[。！？!?\n]+|[^。！？!?\n]+$", text))
+if rest and (not spoken(out) or seconds(out) < limit * 0.75):
+    # 短く終わりすぎるので読み足す。少し超えるだけなら文の終わりまで、長い文なら読点まで
+    if seconds(out + rest) <= limit * 1.25:
+        out += rest
+    else:
+        out, _ = add(out, re.findall(r"[^、]*、|[^、]+$", rest))
+if not spoken(out):
+    out = rest.lstrip("、 ")
+    out = out[:max(1, int(len(out) * limit / seconds(out)))]
+print(out.rstrip("、 \n"))
+' "$HOST" "$SPEAKER" "$MAX_SECONDS" "$SPEED" "$1"
+}
+if [ "$SHORT" = 1 ] && [ "$MAX_SECONDS" != 0 ]; then
+  FIT=$(fit_text "$TEXT" 2>/dev/null) && [ -n "$FIT" ] && TEXT="$FIT"
+fi
+
 # ---- 音声合成 (キュー待ちの前に済ませる。待機中に合成を並行させるため) ----
 URL=$(curl -s -o /dev/null -w '%{url_effective}' -G \
   --data-urlencode "text=$TEXT" --data-urlencode "speaker=$SPEAKER" \
@@ -258,7 +344,7 @@ URL=$(curl -s -o /dev/null -w '%{url_effective}' -G \
 curl -s -X POST "$URL" -o "$TMP/query.json" || exit 1
 [ -s "$TMP/query.json" ] || { echo "Error: audio_query に失敗しました" >&2; exit 1; }
 
-"$JQ" --argjson sp "$SPEED" '.speedScale=$sp' "$TMP/query.json" > "$TMP/query2.json" || exit 1
+"$JQ" --argjson sp "$SPEED" --argjson tune "$TUNE" '. + $tune | .speedScale=$sp' "$TMP/query.json" > "$TMP/query2.json" || exit 1
 
 curl -s -X POST "$HOST/synthesis?speaker=$SPEAKER" \
   -H 'Content-Type: application/json' -d @"$TMP/query2.json" -o "$TMP/out.wav" || exit 1

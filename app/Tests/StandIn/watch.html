@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>テスト用の動画ページ</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; font: 15px/1.7 system-ui, sans-serif; color: #1c1c1c; background: #fff }
+  header { padding: 14px 24px; border-bottom: 1px solid #e3e3e3; font-weight: 600 }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; padding: 24px; max-width: 1280px }
+  @media (max-width: 700px) { main { grid-template-columns: minmax(0, 1fr); padding: 16px } }
+  #movie_player { position: relative; background: #111; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9 }
+  #movie_player video { width: 100%; height: 100%; display: block }
+  #movie_player.ad-showing::after { content: '広告'; position: absolute; left: 12px; bottom: 12px; padding: 2px 10px; background: #ffd54f; border-radius: 4px }
+  .ytp-subtitles-button { position: absolute; right: 12px; bottom: 12px }
+  h1 { font-size: 20px; margin: 16px 0 4px }
+  p { margin: 0; color: #5c5c5c }
+  nav a { display: block; padding: 10px 12px; margin-bottom: 8px; border: 1px solid #e3e3e3; border-radius: 8px; color: inherit; text-decoration: none }
+  [hidden] { display: none !important }
+</style>
+<header>テスト用の動画ページ（本物のYouTubeではありません）</header>
+<main>
+  <div id="watch">
+    <div id="movie_player" class="html5-video-player">
+      <video playsinline></video>
+      <button class="ytp-subtitles-button" aria-pressed="false">字幕</button>
+    </div>
+    <h1></h1>
+    <p>字幕の取得、消音、速さの変更、広告の扱いを確かめるためのページです。</p>
+    <button id="share">共有</button>
+  </div>
+  <nav></nav>
+</main>
+<script>
+  // YouTubeの再生ページのうち、アプリが使う部分だけを同じ形で用意する
+  const VIDEOS = {
+    japanese001: { title: 'Reactの新しいコンパイラーを試す', tracks: ['a.ja'] },
+    english0001: { title: 'Trying the new React compiler', tracks: ['a.en'] },
+    dubbed00001: { title: '自動で吹き替えられた動画', tracks: ['a.ja', 'a.en'], original: 'en' },
+    nocaptions1: { title: '字幕の無い動画', tracks: [] },
+    advert00001: { title: '広告から始まる動画', tracks: ['a.ja'], advert: 1500 },
+    opencaption: { title: '印が要らない字幕の動画', tracks: ['a.ja'], isOpen: true },
+    restricted1: { title: 'ログインが要る動画', tracks: [], locked: true },
+    waiting0001: { title: '開いただけでは始まらない動画', tracks: ['a.ja'], waits: true },
+  }
+  const player = document.getElementById('movie_player')
+  const video = player.querySelector('video')
+  const button = player.querySelector('button')
+  let response = null, hasSubtitles = false
+  if (/iPhone/.test(navigator.userAgent)) button.remove() // 携帯向けのページには、このボタンが無い
+
+  document.querySelector('nav').innerHTML = Object.entries(VIDEOS)
+    .map(([id, { title }]) => `<a href="/watch?v=${id}">${title}</a>`).join('')
+
+  const requestCaptions = () => {
+    const track = response.captions?.playerCaptionsTracklistRenderer.captionTracks[0]
+    if (!track) return
+    if (!video.src) return video.addEventListener('playing', requestCaptions, { once: true }) // 再生が始まるまで、取りに行かない
+    const request = new XMLHttpRequest()
+    request.open('GET', `${track.baseUrl}&fmt=json3&pot=permit-${response.videoDetails.videoId}&potc=1&c=WEB`)
+    request.send()
+  }
+
+  Object.assign(player, {
+    getPlayerResponse: () => response,
+    playVideo() {
+      if (!video.src) load()
+      video.play().catch(() => {})
+    },
+    pauseVideo: () => video.pause(),
+    seekTo: (time) => { video.currentTime = time },
+    isSubtitlesOn: () => hasSubtitles,
+    toggleSubtitles() {
+      hasSubtitles = !hasSubtitles
+      button.setAttribute('aria-pressed', hasSubtitles)
+      localStorage.setItem('yt-player-sticky-caption', hasSubtitles)
+      window.toggles = (window.toggles ?? 0) + 1
+      if (hasSubtitles) requestCaptions()
+    },
+  })
+  button.onclick = () => player.toggleSubtitles()
+
+  // YouTubeと同じく、映像と音声を別々に受け取り、つないで再生する。window.plainのときは、1つのファイルをそのまま再生する
+  const load = () => {
+    video.volume = 0.5 // YouTubeは、動画ごとに音の大きさをそろえる
+    if (window.plain) { video.src = '/video.mp4'; return }
+    video.disableRemotePlayback = true // iPhoneのManagedMediaSourceは、これが無いと始まらない
+    const source = new (window.MediaSource ?? ManagedMediaSource)()
+    video.src = URL.createObjectURL(source)
+    source.onsourceopen = async () => {
+      const parts = [['/parts-video.mp4', 'video/mp4; codecs="avc1.4d401f"'], ['/parts-audio.mp4', 'audio/mp4; codecs="mp4a.40.2"']]
+      const buffers = parts.map(([, type]) => source.addSourceBuffer(type))
+      await Promise.all(parts.map(async ([address], i) => {
+        const data = await (await fetch(address)).arrayBuffer()
+        if (source.readyState !== 'open') return // 別の動画へ移った
+        await new Promise((done) => { buffers[i].onupdateend = done; buffers[i].appendBuffer(data) })
+      }))
+      if (source.readyState === 'open') source.endOfStream()
+    }
+  }
+
+  const open = async () => {
+    const id = new URLSearchParams(location.search).get('v')
+    const info = VIDEOS[id]
+    document.getElementById('watch').hidden = !info
+    video.pause()
+    if (!info) return
+    await new Promise((done) => setTimeout(done, 200)) // 動画の情報は、アドレスが変わった後に届く
+    const audioTracks = info.original
+      ? [{ audioTrack: { id: `${info.original}.4`, displayName: '英語（オリジナル）' } }, { audioTrack: { id: 'ja.10', displayName: '日本語' } }] : []
+    response = {
+      videoDetails: { videoId: id, title: info.title },
+      streamingData: { adaptiveFormats: [{ itag: 1 }, ...audioTracks] },
+      captions: info.tracks.length ? { playerCaptionsTracklistRenderer: { captionTracks: info.tracks.map((vssId) => (
+        { vssId, languageCode: vssId.split('.').pop(), kind: 'asr',
+          baseUrl: `/api/timedtext?v=${id}&lang=${vssId.split('.').pop()}&kind=asr${info.isOpen ? '' : '&exp=xpe'}` })) } } : undefined,
+    }
+    if (info.locked) response = { playabilityStatus: { status: 'LOGIN_REQUIRED' } }
+    document.querySelector('h1').textContent = info.title
+    document.title = info.title
+    player.classList.toggle('ad-showing', Boolean(info.advert))
+    video.removeAttribute('src')
+    if (info.locked || info.waits) return
+    player.playVideo()
+    if (info.advert) setTimeout(() => {
+      window.advertWasMuted = video.muted || video.volume < 0.001 // 試験で確かめる
+      player.classList.remove('ad-showing')
+      video.currentTime = 0
+    }, info.advert)
+  }
+  document.querySelector('nav').onclick = (event) => {
+    event.preventDefault()
+    history.pushState(null, '', event.target.href)
+    open()
+  }
+  document.getElementById('share').onclick = () => navigator.share({ url: `https://youtu.be/${response.videoDetails.videoId}` })
+  window.onpopstate = open
+  open()
+</script>
+</html>
