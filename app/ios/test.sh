@@ -52,6 +52,8 @@ watch_for_stops() {
   set +e
   while sleep 10; do
     [ $(($(date +%s) - $(stat -f %m "$OUT/xcodebuild.log"))) -ge 40 ] || continue
+    # 機械ごと遅くなっていないかも残す
+    { date +%T; uptime; ps -Aro pcpu,comm | head -6; } >>"$OUT/load.log"
     app=$(pgrep -x KoekaePhone | head -1) && sudo -n sample "$app" 1 -mayDie -file "$OUT/stopped-$(date +%H%M%S).txt"
     sleep 50
   done
@@ -65,4 +67,5 @@ RESULT=0
 LIMIT=(-test-timeouts-enabled YES -default-test-execution-time-allowance 480)
 run "画面" test-without-building -only-testing:KoekaeUITests "${LIMIT[@]}" || RESULT=1
 run "部品" test-without-building -only-testing:KoekaePhoneTests "${LIMIT[@]}" || RESULT=1
+if [ $RESULT -ne 0 ] && [ -f "$OUT/load.log" ]; then echo "== 記録が止まったときの、機械の様子"; cat "$OUT/load.log"; fi
 exit $RESULT

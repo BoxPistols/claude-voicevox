@@ -111,12 +111,25 @@ import XCTest
         server.address.appending(path: path).appending(queryItems: [URLQueryItem(name: "v", value: id)])
     }
 
+    /// 自動確認で使うiPhoneのシミュレーターは、ページを開くだけで10秒以上かかったり、機械ごと1分以上止まったりする。
+    /// 長めに待ち、止まっていた間は数えない。早く済めばすぐ戻るので、うまくいく試験は遅くならない
+    #if os(iOS)
+    private static let patience = 4.0
+    #else
+    private static let patience = 1.0
+    #endif
+
     private func wait(_ seconds: Double = 15, _ what: String = "", file: StaticString = #filePath, line: UInt = #line,
                       until done: () async throws -> Bool) async rethrows {
-        let end = Date() + seconds
-        while Date() < end {
+        let clock = ProcessInfo.processInfo
+        var left = seconds * Self.patience, last = clock.systemUptime
+        while true {
             if try await done() { return }
+            if left <= 0 { break }
             try? await Task.sleep(nanoseconds: 50_000_000)
+            let now = clock.systemUptime
+            left -= min(now - last, 1)
+            last = now
         }
         let page = try? await script("""
             JSON.stringify({ address: location.href, visibility: document.visibilityState, time: video?.currentTime, paused: video?.paused,
